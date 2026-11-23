@@ -119,7 +119,7 @@ pub fn DashboardPage(db_form: DbForm, actor: pos_core::auth::Session, on_navigat
             else if let Some(Ok((summary,alerts)))=state.as_ref() {
                 div {class:"dashboard_section_heading",h3 {"Period activity"} small {"{range().0} / {range().1} · Updated {summary.loaded_at}"}}
                 div {class:"dashboard_metrics dashboard_primary_metrics",
-                    for label in ["Completed sales","Received at checkout","Recorded expenses","Credit sales"] {
+                    for label in ["Completed sales","Received at checkout","Credit collections","Recorded expenses","Credit sales"] {
                         if let Some(row)=summary.period.iter().find(|r|r.label==label) {
                             article {class:"dashboard_metric", "data-metric":label,
                                 div {class:"dashboard_metric_heading",
@@ -130,17 +130,18 @@ pub fn DashboardPage(db_form: DbForm, actor: pos_core::auth::Session, on_navigat
                             }
                         }
                     }
-                    if let (Some(received),Some(expenses))=(
+                    if let (Some(_received),Some(_expenses))=(
                         summary.period.iter().find(|r|r.label=="Received at checkout"),
                         summary.period.iter().find(|r|r.label=="Recorded expenses"),
                     ) {
                         article {class:"dashboard_metric", "data-metric":"Cash Drawer Balance",
-                            title:"Received at checkout minus recorded expenses for the selected period. Includes non-cash payments.",
+                            title:"Received at checkout plus credit collections minus recorded expenses for the selected period. Includes non-cash payments.",
                             div {class:"dashboard_metric_heading",
                                 small {crate::icons::CardLabel {label:"Cash Drawer Balance".to_string()}}
                                 small {class:"dashboard_metric_count","Calculated"}
                             }
-                            strong {"{format_ks(received.amount-expenses.amount)}"}
+                            strong {"{format_ks(summary.cash_drawer_balance())}"}
+                            small {"Checkout + Credit collections - Expenses"}
                         }
                     }
                 }
@@ -167,7 +168,7 @@ pub fn DashboardPage(db_form: DbForm, actor: pos_core::auth::Session, on_navigat
                 details {class:"dashboard_more_metrics",
                     summary {"More period details"}
                     div {class:"dashboard_metrics",
-                        for row in summary.period.iter().filter(|r|!matches!(r.label.as_str(),"Completed sales"|"Received at checkout"|"Recorded expenses"|"Credit sales")) {
+                        for row in summary.period.iter().filter(|r|!matches!(r.label.as_str(),"Completed sales"|"Received at checkout"|"Credit collections"|"Recorded expenses"|"Credit sales")) {
                             article {class:"dashboard_metric",
                                 div {class:"dashboard_metric_heading",small {crate::icons::CardLabel {label:row.label.clone()}} small {class:"dashboard_metric_count","{row.count} records"}}
                                 strong {"{format_ks(row.amount)}"}

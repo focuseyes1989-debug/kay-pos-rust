@@ -1082,6 +1082,94 @@ async fn standalone_dashboard_hourly_sales_filter_dates_status_and_fill_quiet_ho
 }
 
 #[tokio::test]
+async fn credit_collections_follow_repayment_dates_without_adding_sales_twice() -> Result<()> {
+    let (_dir,pool,actor)=fixture().await?;
+    s::query("UPDATE products SET price=30000 WHERE id=1").execute(&pool).await?;
+    s::query("INSERT INTO payment_types(name) VALUES('Kpay')").execute(&pool).await?;
+    let mut request=draft("Credit",0.0);request.items[0].price=30000.0;request.expected_total=30000.0;
+    let old=complete_sale(&pool,&request,&actor).await?;
+    s::query("UPDATE sales SET created_at='2026-11-20 12:00:00' WHERE id=$1").bind(old.id).execute(&pool).await?;
+    let old_credit:i32=s::query_scalar("SELECT id FROM credit_sales WHERE sale_id=$1").bind(old.id).fetch_one(&pool).await?;
+    for (amount,date,method) in [("10000","2026-11-21","Cash"),("15000","2026-11-22","Cash"),("5000","2026-11-23","Kpay")] {
+        pos_core::customer_credit::collect(&pool,&actor,1,Some(old_credit),amount,date,method,"","test collection").await?;
+    }
+    request.invoice_no=auth::new_request_id();
+    let same_day=complete_sale(&pool,&request,&actor).await?;
+    s::query("UPDATE sales SET created_at='2026-11-22 13:00:00' WHERE id=$1").bind(same_day.id).execute(&pool).await?;
+    let same_credit:i32=s::query_scalar("SELECT id FROM credit_sales WHERE sale_id=$1").bind(same_day.id).fetch_one(&pool).await?;
+    pos_core::customer_credit::collect(&pool,&actor,1,Some(same_credit),"30000","2026-11-22","Cash","","same-day repayment").await?;
+    // Legacy ledgers may store a time suffix. The whole repayment day counts.
+    s::query("UPDATE credit_payments SET payment_date='2026-11-22 23:59:59' WHERE credit_sale_id=$1").bind(same_credit).execute(&pool).await?;
+    request.invoice_no=auth::new_request_id();request.payment_type="Cash".into();request.payment=35000.0;
+    let cash=complete_sale(&pool,&request,&actor).await?;
+    assert_eq!(cash.change_amount,5000.0);
+    s::query("UPDATE sales SET created_at='2026-11-22 14:00:00' WHERE id=$1").bind(cash.id).execute(&pool).await?;
+    s::query("INSERT INTO expenses(category,amount,expense_date) VALUES('Test',2000,'2026-11-22')").execute(&pool).await?;
+    let report=pos_core::sale_summary::load(&pool,"2026-11-22","2026-11-22").await?;
+    assert_eq!(report.daily.iter().map(|r|r.sales).sum::<f64>(),60000.0);
+    assert_eq!(report.daily.iter().map(|r|r.receipts).sum::<i64>(),2);
+    assert_eq!(report.payments.iter().map(|r|r.sales).sum::<f64>(),60000.0);
+    assert_eq!(report.payments.iter().find(|r|r.label=="Credit").unwrap().sales,30000.0);
+    assert_eq!(report.credit_collections_total(),45000.0);
+    assert_eq!(report.credit_collections.iter().map(|r|r.records).sum::<i64>(),2);
+    assert_eq!(report.received_at_checkout,30000.0);
+    assert_eq!(report.cash_drawer_balance(),73000.0);
+    let dashboard=pos_core::dashboard::load(&pool,&actor,"2026-11-22","2026-11-22").await?;
+    assert_eq!(dashboard.period.iter().find(|r|r.label=="Credit collections").unwrap().amount,45000.0);
+    assert_eq!(dashboard.cash_drawer_balance(),report.cash_drawer_balance());
+    let range=pos_core::sale_summary::load(&pool,"2026-11-21","2026-11-23").await?;
+    assert_eq!(range.credit_collections_total(),60000.0);
+    assert_eq!(range.credit_collections.iter().find(|r|r.label=="Cash").unwrap().amount,55000.0);
+    assert_eq!(range.credit_collections.iter().find(|r|r.label=="Kpay").unwrap().amount,5000.0);
+    assert_eq!(range.cash_drawer_balance(),88000.0);
+    let following=pos_core::sale_summary::load(&pool,"2026-11-23","2026-11-23").await?;
+    assert!(following.daily.is_empty());
+    assert_eq!(following.credit_collections_total(),5000.0);
+    assert_eq!(following.cash_drawer_balance(),5000.0);
+    let empty=pos_core::sale_summary::load(&pool,"2026-11-24","2026-11-24").await?;
+    assert!(empty.credit_collections.is_empty());assert_eq!(empty.cash_drawer_balance(),0.0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn credit_collections_do_not_count_partial_checkout_payment_again() -> Result<()> {
+    let (_dir,pool,actor)=fixture().await?;
+    s::query("UPDATE products SET price=30000 WHERE id=1").execute(&pool).await?;
+    let mut request=draft("Credit",5000.25);request.items[0].price=30000.0;request.expected_total=30000.0;
+    let sale=complete_sale(&pool,&request,&actor).await?;
+    s::query("UPDATE sales SET created_at='2026-11-22 15:00:00' WHERE id=$1").bind(sale.id).execute(&pool).await?;
+    let credit:i32=s::query_scalar("SELECT id FROM credit_sales WHERE sale_id=$1").bind(sale.id).fetch_one(&pool).await?;
+    pos_core::customer_credit::collect(&pool,&actor,1,Some(credit),"24999.75","2026-11-22","Cash","","remaining balance").await?;
+    let summary=pos_core::sale_summary::load(&pool,"2026-11-22","2026-11-22").await?;
+    assert_eq!(summary.received_at_checkout,5000.25);
+    assert_eq!(summary.credit_collections_total(),24999.75);
+    assert_eq!(summary.cash_drawer_balance(),30000.0);
+    assert_eq!(summary.payments.iter().map(|r|r.sales).sum::<f64>(),30000.0);
+    assert_eq!(summary.payments.iter().map(|r|r.receipts).sum::<i64>(),1);
+    let balance:f64=s::query_scalar("SELECT current_balance::float8 FROM customers WHERE id=1").fetch_one(&pool).await?;
+    assert_eq!(balance,0.0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn credit_collection_split_across_invoices_is_counted_once_as_cash_flow() -> Result<()> {
+    let (_dir,pool,actor)=fixture().await?;
+    for _ in 0..2 {
+        let sale=complete_sale(&pool,&draft("Credit",0.0),&actor).await?;
+        s::query("UPDATE sales SET created_at='2026-11-20 15:00:00' WHERE id=$1").bind(sale.id).execute(&pool).await?;
+    }
+    pos_core::customer_credit::collect(&pool,&actor,1,None,"30000","2026-11-22","Cash","","two invoices").await?;
+    let summary=pos_core::sale_summary::load(&pool,"2026-11-22","2026-11-22").await?;
+    assert!(summary.daily.is_empty());assert!(summary.payments.is_empty());
+    assert_eq!(summary.credit_collections.len(),1);
+    assert_eq!(summary.credit_collections[0].records,2,"Records are invoice allocations, not new sale receipts");
+    assert_eq!(summary.credit_collections_total(),30000.0);
+    assert_eq!(summary.received_at_checkout,0.0);
+    assert_eq!(summary.cash_drawer_balance(),30000.0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn standalone_warranty_serial_claim_history_refund_permissions_and_export() -> Result<()> {
     use pos_core::warranty as w;
     let (dir,pool,actor)=fixture().await?;

@@ -139,6 +139,7 @@ fn SummaryDetails(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
                 tbody {if rows.is_empty(){tr {td {colspan:"9","No sales in this date range."}}} for row in rows {tr {for cell in daily_cells(row) {td {"{cell}"}}}}}
                 tfoot {tr {th {scope:"row","Total"} td {"{receipts}"} for value in [sales,gross,discount,gross-discount,cost,sales-cost,refunds] {td {{crate::format_ks(value)}}}}}
             }}
+            if tab()==1 {{credit_collection_tables(&result)}}
             } else if tab()==5 {
                 div {class:"summary_table",table {thead {tr {th {"Expense category"} th {"Records"} th {"Total expense"}}} tbody {
                     if result.expenses.is_empty(){tr {td {colspan:"3","No expenses in this date range."}}}
@@ -231,6 +232,33 @@ mod detail_loading_tests {
 
 const DAILY_COLUMNS: [&str;9]=["Date","Receipts","Sales","Item gross","Discount","Net sales","Cost of goods","Gross profit","Refunds"];
 
+fn credit_collection_tables(summary:&sale_summary::Summary)->Element {
+    let collected=summary.credit_collections_total();
+    let records=summary.credit_collections.iter().map(|r|r.records).sum::<i64>();
+    let expenses=summary.expenses.iter().map(|r|r.amount).sum::<f64>();
+    rsx! {
+        h3 {"Credit Collections"}
+        p {class:"summary_receipts_note","Repayments dated within the selected range. Separate from sales totals; these are payment records, not additional receipts."}
+        div {class:"summary_table",table {
+            thead {tr {th {"Payment method"} th {"Payment records"} th {"Collected amount"}}}
+            tbody {
+                if summary.credit_collections.is_empty(){tr {td {colspan:"3","No credit collections in this date range."}}}
+                for row in &summary.credit_collections {tr {td {"{row.label}"} td {"{row.records}"} td {{crate::format_ks(row.amount)}}}}
+            }
+            tfoot {tr {th {scope:"row","Total collections"} td {"{records}"} td {{crate::format_ks(collected)}}}}
+        }}
+        h3 {"Cash Drawer Balance"}
+        div {class:"summary_table",table {
+            thead {tr {th {"Description"} th {"Amount"}}}
+            tbody {for (label,amount) in [("Received at checkout",summary.received_at_checkout),("Credit collections",collected),("Recorded expenses",expenses)] {
+                tr {td {"{label}"} td {{crate::format_ks(amount)}}}
+            }}
+            tfoot {tr {th {scope:"row","Cash Drawer Balance"} td {{crate::format_ks(summary.cash_drawer_balance())}}}}
+        }}
+        p {class:"summary_receipts_note","Received at checkout + Credit collections - Recorded expenses. Includes non-cash payments."}
+    }
+}
+
 fn daily_cells(row:&sale_summary::SummaryRow)->Vec<String>{
     let mut cells=vec![row.label.clone(),row.receipts.to_string()];
     cells.extend([row.sales,row.gross,row.discount,row.gross-row.discount,row.cost,row.sales-row.cost,row.refunds].map(crate::format_ks));
@@ -277,14 +305,21 @@ fn full_report(from:&str,to:&str,summary:&sale_summary::Summary)->serde_json::Va
     let mut report=json!({"from":from,"to":to,"estimated":summary.daily.iter().map(|r|r.estimated).sum::<i64>(),"sections":[
         section("Daily",DAILY_COLUMNS.to_vec(),summary.daily.iter().map(daily_cells).collect(),summary_total(&summary.daily)),
         section("Payments",payment_columns,summary.payments.iter().map(daily_cells).collect(),summary_total(&summary.payments)),
+        json!({
+            "title":"Credit Collections","columns":["Payment method","Records","Collected amount"],
+            "rows":summary.credit_collections.iter().map(|r|vec![r.label.clone(),r.records.to_string(),crate::format_ks(r.amount)]).collect::<Vec<_>>(),
+            "total":["Total collections",&summary.credit_collections.iter().map(|r|r.records).sum::<i64>().to_string(),&crate::format_ks(summary.credit_collections_total())],
+            "note":"Repayments in this date range, separate from sales totals."
+        }),
         parent_section(),
         section("Categories (Expense)",vec!["Expense category","Records","Total expense"],expenses,expense_total),
         json!({
             "title":"Cash Drawer Balance","columns":["Description","Amount"],
             "rows":[["Received at checkout", &crate::format_ks(summary.received_at_checkout)],
+                    ["Credit collections", &crate::format_ks(summary.credit_collections_total())],
                     ["Recorded expenses", &crate::format_ks(recorded_expenses)]],
-            "total":["Cash Drawer Balance", &crate::format_ks(summary.received_at_checkout-recorded_expenses)],
-            "note":"Calculated as received at checkout minus recorded expenses. Includes non-cash payments."
+            "total":["Cash Drawer Balance", &crate::format_ks(summary.cash_drawer_balance())],
+            "note":"Checkout + Credit collections - Expenses. Includes non-cash payments."
         })
     ]});
     let today=chrono::Local::now().date_naive().to_string();
@@ -298,9 +333,10 @@ fn portrait_report(report:&mut serde_json::Value, limit_today_rows:bool) {
     for (section, (keep, limit)) in sections.iter_mut().zip([
         (&[0,1,2,4,7,8][..],1),
         (&[0,1,2][..],4),
+        (&[0,1,2][..],usize::MAX),
         (&[0,1,5,6,7][..],8),
         (&[0,1,2][..],6),
-        (&[0,1][..],2),
+        (&[0,1][..],3),
     ]) {
         let select=|cells:&serde_json::Value| serde_json::Value::Array(keep.iter().map(|&i|cells[i].clone()).collect());
         section["columns"]=select(&section["columns"]);
@@ -333,7 +369,8 @@ mod portrait_report_tests {
             groups:vec![vec![],vec![sale_summary::GroupRow{label:"Service Group".into(),receipts:2*count as i64,net:25000.0*count as f64,gross:25000.0*count as f64,cost:5000.0*count as f64,..Default::default()}]],
             group_receipts:vec![0,2*count as i64],
             expenses:vec![sale_summary::ExpenseRow{label:"ရုံးအသုံးစရိတ်".into(),records:1,amount:2500.0}],
-            received_at_checkout:25000.0*count as f64,..Default::default()
+            received_at_checkout:25000.0*count as f64,
+            credit_collections:vec![sale_summary::CreditCollectionRow{label:"Cash".into(),records:1,amount:30000.0}],..Default::default()
         }
     }
     #[test]
@@ -345,7 +382,10 @@ mod portrait_report_tests {
             assert_eq!(report["sections"][0]["rows"].as_array().unwrap().len(),count);
             assert_eq!(report["sections"][0]["total"][1],(count*2).to_string());
             assert_eq!(report["sections"][0]["total"][2],crate::format_ks(count as f64*25000.0));
-            assert_eq!(report["sections"].as_array().unwrap().iter().map(|s|s["columns"].as_array().unwrap().len()).collect::<Vec<_>>(),vec![6,3,5,3,2]);
+            assert_eq!(report["sections"].as_array().unwrap().iter().map(|s|s["columns"].as_array().unwrap().len()).collect::<Vec<_>>(),vec![6,3,3,5,3,2]);
+            assert_eq!(report["sections"][2]["total"][2],crate::format_ks(30000.0));
+            assert_eq!(report["sections"][5]["rows"].as_array().unwrap().len(),3);
+            assert_eq!(report["sections"][5]["total"][1],crate::format_ks(25000.0*count as f64+30000.0-2500.0));
         }
       });
     }
@@ -357,6 +397,9 @@ mod portrait_report_tests {
         assert_eq!(report["portrait"],true);
         assert_eq!(report["sections"][0]["rows"].as_array().unwrap().len(),1);
         assert_eq!(report["sections"][0]["total"][1],"4");
+        assert_eq!(report["sections"][1]["total"][2],crate::format_ks(50000.0));
+        assert_eq!(report["sections"][2]["total"][2],crate::format_ks(30000.0));
+        assert_eq!(report["sections"][5]["rows"].as_array().unwrap().len(),3);
       });
     }
     #[test]

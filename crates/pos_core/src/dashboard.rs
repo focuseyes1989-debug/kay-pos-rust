@@ -20,6 +20,12 @@ pub struct Dashboard {
     pub operations: Vec<Row>,
     pub loaded_at: String,
 }
+impl Dashboard {
+    pub fn cash_drawer_balance(&self) -> f64 {
+        let amount=|label:&str|self.period.iter().find(|r|r.label==label).map_or(0.0,|r|r.amount);
+        amount("Received at checkout")+amount("Credit collections")-amount("Recorded expenses")
+    }
+}
 
 const HOURLY_SQL: &str = "SELECT to_char(created_at,'HH24') AS label,COALESCE(SUM(total),0)::float8 AS amount,COUNT(*) AS count FROM sales WHERE status='completed' AND created_at >= $1 AND created_at < $2 GROUP BY 1 ORDER BY 1";
 
@@ -36,6 +42,12 @@ pub async fn load(pool: &PgPool, actor: &Session, from: &str, to: &str) -> Resul
         label:"Received at checkout".into(),
         amount:crate::sale_summary::received_at_checkout(&mut tx,start,end).await?,
         count:completed_count,
+    });
+    let collections=crate::sale_summary::credit_collections(&mut tx,start,end).await?;
+    period.insert(2,Row {
+        label:"Credit collections".into(),
+        amount:collections.iter().map(|r|r.amount).sum(),
+        count:collections.iter().map(|r|r.records).sum(),
     });
     let daily = sqlx::query_as("SELECT to_char(created_at,'YYYY-MM-DD') AS label,COALESCE(SUM(total),0)::float8 AS amount,COUNT(*) AS count FROM sales WHERE status='completed' AND created_at >= $1 AND created_at < $2 GROUP BY 1 ORDER BY 1")
         .bind(start.and_hms_opt(0,0,0).unwrap()).bind(end.and_hms_opt(0,0,0).unwrap()).fetch_all(&mut *tx).await?;

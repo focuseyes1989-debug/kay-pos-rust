@@ -10,9 +10,10 @@ const assert=require('node:assert/strict');
    await page.setViewportSize({width,height:768});
    await page.setContent(`<div class="shell" style="min-width:0;min-height:0"><header class="topbar">KAY POS</header><section class="customers_page dashboard_page"><h2>Dashboard</h2>
     <div class="dashboard_filters"><label>From<input type="date" value="2026-09-25"></label><label>To<input type="date" value="2026-09-25"></label>${['Apply','Today','This week','This month'].map(x=>`<button>${x}</button>`).join('')}</div>
-    <h3>Period activity</h3><div class="dashboard_metrics">${['Completed sales','Received at checkout','Credit collections','Recorded expenses','Supplier payments','Customer receivables'].map(x=>`<article class="dashboard_metric"><small>${x}</small><strong>12,345,678 Ks</strong><small>24 records</small></article>`).join('')}</div>
+    <h3>Period activity</h3><div class="dashboard_metrics dashboard_primary_metrics">${['Completed sales','Received at checkout','Credit collections','Recorded expenses','Credit sales','Cash Drawer Balance'].map(x=>`<article class="dashboard_metric"><small>${x}</small><strong>12,345,678 Ks</strong><small>24 records</small></article>`).join('')}</div>
     <div class="dashboard_tables">${['Daily sales','Customer outstanding','Supplier ledger balances','Stock alerts'].map(x=>`<section><h3>${x}</h3><div class="dashboard_scroll"><table class="customers_table"><thead><tr><th>Name</th><th>Amount</th></tr></thead><tbody>${Array.from({length:12},(_,i)=>`<tr><td>Sample ${i}</td><td>45,000 Ks</td></tr>`).join('')}</tbody></table></div></section>`).join('')}</div><p id="dashboard-end">End of dashboard</p></section><footer class="statusbar">Ready</footer></div>`);
    await page.addStyleTag({content:fs.readFileSync(path.join(__dirname,'../crates/pos_desktop/assets/app.css'),'utf8')});
+   await page.addStyleTag({content:fs.readFileSync(path.join(__dirname,'../crates/pos_desktop/assets/dashboard.css'),'utf8')});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    for(const box of await page.locator('.dashboard_metric').evaluateAll(ns=>ns.map(n=>({w:n.clientWidth,sw:n.scrollWidth})))) assert(box.sw<=box.w);
    const dashboard=page.locator('.dashboard_page');

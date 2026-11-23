@@ -17,12 +17,27 @@ pub struct SummaryRow {
 #[derive(Clone, Default)]
 pub struct Summary {
     pub received_at_checkout: f64,
+    pub credit_collections: Vec<CreditCollectionRow>,
     pub daily: Vec<SummaryRow>,
     pub payments: Vec<SummaryRow>,
     pub groups: Vec<Vec<GroupRow>>,
     pub group_receipts: Vec<i64>,
     pub expenses: Vec<ExpenseRow>,
     pub location_groups: Vec<LocationGroup>,
+}
+#[derive(Clone, Default, sqlx::FromRow)]
+pub struct CreditCollectionRow {
+    pub label: String,
+    pub records: i64,
+    pub amount: f64,
+}
+impl Summary {
+    pub fn credit_collections_total(&self) -> f64 {
+        self.credit_collections.iter().map(|r|r.amount).sum()
+    }
+    pub fn cash_drawer_balance(&self) -> f64 {
+        self.received_at_checkout+self.credit_collections_total()-self.expenses.iter().map(|r|r.amount).sum::<f64>()
+    }
 }
 #[derive(Clone, Default, sqlx::FromRow)]
 pub struct GroupRow {
@@ -131,6 +146,13 @@ pub(crate) async fn received_at_checkout(connection:&mut sqlx::PgConnection,star
         .fetch_one(connection).await?)
 }
 
+/// Collections are cash-flow records, not additional sales. Read the payment
+/// ledger directly (no sale/invoice joins) and use repayment date, not sale date.
+pub(crate) async fn credit_collections(connection:&mut sqlx::PgConnection,start:NaiveDate,end:NaiveDate)->Result<Vec<CreditCollectionRow>> {
+    Ok(sqlx::query_as("SELECT COALESCE(NULLIF(trim(payment_method),''),'Other') AS label,COUNT(*) AS records,COALESCE(SUM(amount),0)::float8 AS amount FROM credit_payments WHERE left(payment_date,10)>=$1 AND left(payment_date,10)<$2 GROUP BY COALESCE(NULLIF(trim(payment_method),''),'Other') ORDER BY label")
+        .bind(start.to_string()).bind(end.to_string()).fetch_all(connection).await?)
+}
+
 pub async fn load(pool: &PgPool, from: &str, to: &str) -> Result<Summary> {
     let (start, end) = dates(from, to)?;
     let locations=crate::locations::list_names(pool).await?;
@@ -140,6 +162,7 @@ pub async fn load(pool: &PgPool, from: &str, to: &str) -> Result<Summary> {
         .await?;
     let mut result = Summary::default();
     result.received_at_checkout=received_at_checkout(&mut tx,start,end).await?;
+    result.credit_collections=credit_collections(&mut tx,start,end).await?;
     for (field, daily) in [
         ("to_char(s.created_at,'YYYY-MM-DD')", true),
         ("COALESCE(NULLIF(s.payment_type,''),'Other')", false),
@@ -213,6 +236,24 @@ mod tests {
         assert_eq!((b - a).num_days(), 1);
         assert!(dates("2026-09-18", "2026-09-17").is_err());
         assert!(dates("bad", "2026-09-17").is_err());
+    }
+    #[tokio::test]
+    #[ignore="requires disposable PostgreSQL on port 55487"]
+    async fn postgres_credit_collections_use_payment_dates_and_numeric_amounts()->Result<()> {
+        let url=std::env::var("P1_TEST_DATABASE_URL")?;
+        ensure!(url.contains("127.0.0.1:55487/"),"Only the isolated local test cluster is allowed");
+        let pool:PgPool=::sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await?.into();
+        let mut connection=pool.acquire().await?;
+        sqlx::query("CREATE TEMP TABLE credit_payments(payment_date text,payment_method text,amount numeric)").execute(&mut *connection).await?;
+        sqlx::query("INSERT INTO credit_payments VALUES('2026-11-21','Cash',999),('2026-11-22','Cash',30000),('2026-11-22 23:59:59','Kpay',5000.25),('2026-11-23','Cash',888),('2026-11-22','',100),('2026-11-22',NULL,200)").execute(&mut *connection).await?;
+        let (start,end)=dates("2026-11-22","2026-11-22")?;
+        let rows=credit_collections(&mut connection,start,end).await?;
+        assert_eq!(rows.len(),3);
+        assert_eq!(rows.iter().map(|r|r.amount).sum::<f64>(),35300.25);
+        assert_eq!(rows.iter().map(|r|r.records).sum::<i64>(),4);
+        assert_eq!(rows.iter().find(|r|r.label=="Cash").unwrap().amount,30000.0);
+        assert_eq!(rows.iter().find(|r|r.label=="Other").unwrap().amount,300.0);
+        Ok(())
     }
 }
 
