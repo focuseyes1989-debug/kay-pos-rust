@@ -767,6 +767,11 @@
     "sale_id",
     "created_at"
   ],
+  "rust_customer_archive": [
+    "customer_id",
+    "archived_at",
+    "archived_by"
+  ],
   "rust_employee_requests": [
     "request_id",
     "user_id",

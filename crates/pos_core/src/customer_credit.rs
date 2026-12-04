@@ -92,9 +92,11 @@ pub async fn create(
     valid_date(date)?;
     valid_date(due)?;
     ensure!(due >= date, "Due date must not precede sale date");
+    crate::customers::ensure_schema(pool).await?;
     let mut tx = pool.begin().await?;
     actor.authorize(&mut tx,crate::auth::Permission::Manage).await?;
     let (limit, balance): (Decimal, Decimal) = sqlx::query_as("SELECT COALESCE(credit_limit,0)::numeric, COALESCE(current_balance,0)::numeric FROM customers WHERE id=$1 FOR UPDATE").bind(customer).fetch_one(&mut *tx).await?;
+    crate::customers::require_active(&mut tx,customer).await?;
     let enabled: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='credit_limit_enabled'")
             .fetch_optional(&mut *tx)
@@ -215,7 +217,7 @@ pub async fn delete(pool: &PgPool, customer: i32, username: &str, password: &str
     let linked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM credit_sales WHERE customer_id=$1 UNION ALL SELECT 1 FROM sales WHERE customer_id=$1)").bind(customer).fetch_one(&mut *tx).await?;
     ensure!(
         !linked,
-        "Customer has transaction history and cannot be deleted"
+        "Customer has transaction history and cannot be deleted. Archive the customer instead"
     );
     sqlx::query("DELETE FROM customers WHERE id=$1")
         .bind(customer)

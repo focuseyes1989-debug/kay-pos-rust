@@ -452,71 +452,95 @@
     "sql": "SELECT to_regclass($1) IS NOT NULL"
   },
   {
-    "source": "customer_credit.rs:97",
+    "source": "customer_credit.rs:98",
     "sql": "SELECT COALESCE(credit_limit,0)::numeric, COALESCE(current_balance,0)::numeric FROM customers WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "customer_credit.rs:99",
+    "source": "customer_credit.rs:101",
     "sql": "SELECT value FROM settings WHERE key='credit_limit_enabled'"
   },
   {
-    "source": "customer_credit.rs:117",
+    "source": "customer_credit.rs:119",
     "sql": "INSERT INTO credit_sales (invoice_no,customer_id,total_amount,paid_amount,balance_amount,sale_date,due_date,status,notes) VALUES ($1,$2,$3::numeric,$4::numeric,$5::numeric,$6,$7,$8,$9)"
   },
   {
-    "source": "customer_credit.rs:120",
+    "source": "customer_credit.rs:122",
     "sql": "UPDATE customers SET current_balance=COALESCE(current_balance,0)+$1::numeric WHERE id=$2"
   },
   {
-    "source": "customer_credit.rs:162",
+    "source": "customer_credit.rs:164",
     "sql": "SELECT id FROM customers WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "customer_credit.rs:167",
+    "source": "customer_credit.rs:169",
     "sql": "SELECT EXISTS(SELECT 1 FROM payment_types WHERE name=$1 AND COALESCE(active,1)=1)"
   },
   {
-    "source": "customer_credit.rs:173",
+    "source": "customer_credit.rs:175",
     "sql": "SELECT id,balance_amount::numeric FROM credit_sales WHERE customer_id=$1 AND ($2::int IS NULL OR id=$2) AND balance_amount>0 AND status NOT IN ('paid','refunded') ORDER BY COALESCE(NULLIF(due_date,''),sale_date),id FOR UPDATE"
   },
   {
-    "source": "customer_credit.rs:176",
+    "source": "customer_credit.rs:178",
     "sql": "UPDATE credit_sales SET paid_amount=COALESCE(paid_amount,0)+$1::numeric, balance_amount=balance_amount-$1::numeric, status=CASE WHEN balance_amount::numeric-$1::numeric<=0 THEN 'paid' ELSE 'partial' END WHERE id=$2"
   },
   {
-    "source": "customer_credit.rs:177",
+    "source": "customer_credit.rs:179",
     "sql": "INSERT INTO credit_payments (credit_sale_id,customer_id,amount,payment_date,payment_method,reference_no,note) VALUES ($1,$2,$3::numeric,$4,$5,$6,$7) RETURNING id"
   },
   {
-    "source": "customer_credit.rs:181",
+    "source": "customer_credit.rs:183",
     "sql": "UPDATE customers SET current_balance=COALESCE(current_balance,0)-$1::numeric WHERE id=$2"
   },
   {
-    "source": "customer_credit.rs:195",
+    "source": "customer_credit.rs:197",
     "sql": "SELECT password_hash,salt FROM users WHERE username=$1 AND lower(role)='admin' AND is_active=1 FOR UPDATE"
   },
   {
-    "source": "customer_credit.rs:206",
+    "source": "customer_credit.rs:208",
     "sql": "SELECT COALESCE(current_balance,0)::float8 FROM customers WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "customer_credit.rs:215",
+    "source": "customer_credit.rs:217",
     "sql": "SELECT EXISTS(SELECT 1 FROM credit_sales WHERE customer_id=$1 UNION ALL SELECT 1 FROM sales WHERE customer_id=$1)"
   },
   {
-    "source": "customer_credit.rs:220",
+    "source": "customer_credit.rs:222",
     "sql": "DELETE FROM customers WHERE id=$1"
   },
   {
-    "source": "customers.rs:21",
-    "sql": "SELECT id, name, COALESCE(phone,'') AS phone, COALESCE(email,'') AS email, COALESCE(address,'') AS address, COALESCE(to_jsonb(c)->>'remarks','') AS remarks, COALESCE(total_visit,0)::int AS total_visit, COALESCE(total_spent,0)::float8 AS total_spent, COALESCE(points,0)::int AS points, COALESCE(credit_limit,0)::float8 AS credit_limit, COALESCE(current_balance,0)::float8 AS current_balance FROM customers c ORDER BY lower(name), id"
+    "source": "customers.rs:27",
+    "sql": "SELECT id, name, COALESCE(phone,'') AS phone, COALESCE(email,'') AS email, COALESCE(address,'') AS address, COALESCE(to_jsonb(c)->>'remarks','') AS remarks, COALESCE(total_visit,0)::int AS total_visit, COALESCE(total_spent,0)::float8 AS total_spent, COALESCE(points,0)::int AS points, COALESCE(credit_limit,0)::float8 AS credit_limit, COALESCE(current_balance,0)::float8 AS current_balance,EXISTS(SELECT 1 FROM rust_customer_archive a WHERE a.customer_id=c.id) AS archived FROM customers c WHERE EXISTS(SELECT 1 FROM rust_customer_archive a WHERE a.customer_id=c.id)=$1 ORDER BY lower(name), id"
   },
   {
-    "source": "customers.rs:35",
+    "source": "customers.rs:33",
+    "sql": "SELECT to_regclass('rust_customer_archive') IS NOT NULL"
+  },
+  {
+    "source": "customers.rs:36",
+    "sql": "LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE"
+  },
+  {
+    "source": "customers.rs:45",
+    "sql": "SELECT EXISTS(SELECT 1 FROM rust_customer_archive WHERE customer_id=$1)"
+  },
+  {
+    "source": "customers.rs:54",
+    "sql": "SELECT id FROM customers WHERE id=$1 FOR UPDATE"
+  },
+  {
+    "source": "customers.rs:56",
+    "sql": "INSERT INTO rust_customer_archive(customer_id,archived_by) VALUES($1,$2) ON CONFLICT(customer_id) DO NOTHING"
+  },
+  {
+    "source": "customers.rs:58",
+    "sql": "DELETE FROM rust_customer_archive WHERE customer_id=$1"
+  },
+  {
+    "source": "customers.rs:75",
     "sql": "INSERT INTO customers (name, phone, email, address, remarks, credit_limit, total_visit, total_spent, points, current_balance) VALUES ($1,$2,$3,$4,$5,$6,0,0,0,0)"
   },
   {
-    "source": "customers.rs:38",
+    "source": "customers.rs:78",
     "sql": "UPDATE customers SET name=$1, phone=$2, email=$3, address=$4, remarks=$5, credit_limit=$6 WHERE id=$7"
   },
   {
@@ -1660,151 +1684,151 @@
     "sql": "SET LOCAL statement_timeout='10s'"
   },
   {
-    "source": "sales.rs:43",
+    "source": "sales.rs:44",
     "sql": "SET LOCAL lock_timeout='10s'"
   },
   {
-    "source": "sales.rs:49",
+    "source": "sales.rs:50",
     "sql": "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
   },
   {
-    "source": "sales.rs:53",
+    "source": "sales.rs:54",
     "sql": "SELECT fingerprint,sale_id FROM rust_checkout_requests WHERE request_id=$1"
   },
   {
-    "source": "sales.rs:63",
+    "source": "sales.rs:64",
     "sql": "SELECT id,invoice_no,total,payment,change_amount,created_at FROM sales WHERE id=$1"
   },
   {
-    "source": "sales.rs:92",
+    "source": "sales.rs:93",
     "sql": "SELECT key,value FROM settings"
   },
   {
-    "source": "sales.rs:163",
+    "source": "sales.rs:164",
     "sql": "SELECT COALESCE(credit_limit,0)::float8,COALESCE(current_balance,0)::float8 FROM customers WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "sales.rs:166",
+    "source": "sales.rs:168",
     "sql": "SELECT COALESCE(value,'1') FROM settings WHERE key='credit_limit_enabled'"
   },
   {
-    "source": "sales.rs:184",
+    "source": "sales.rs:186",
     "sql": "\n        INSERT INTO sales (\n            invoice_no, total, payment, change_amount, customer_id,\n            status, payment_type, discount_amount, cogs, gross_profit, net_profit, created_by, created_at\n        )\n        VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $8, $9, $10, $11, $12)\n        RETURNING id, invoice_no, total, payment, change_amount, created_at\n        "
   },
   {
-    "source": "sales.rs:213",
+    "source": "sales.rs:215",
     "sql": "INSERT INTO credit_sales(invoice_no,customer_id,total_amount,paid_amount,balance_amount,sale_date,due_date,status,notes,sale_id) VALUES($1,$2,$3::float8,$4::float8,$5::float8,$6,'',$7,'Rust POS checkout',$8)"
   },
   {
-    "source": "sales.rs:215",
+    "source": "sales.rs:217",
     "sql": "UPDATE customers SET current_balance=COALESCE(current_balance,0)+$1 WHERE id=$2"
   },
   {
-    "source": "sales.rs:222",
+    "source": "sales.rs:224",
     "sql": "UPDATE customers SET total_visit=COALESCE(total_visit,0)+1,total_spent=COALESCE(total_spent,0)+$1 WHERE id=$2"
   },
   {
-    "source": "sales.rs:235",
+    "source": "sales.rs:237",
     "sql": "\n            INSERT INTO sale_items (\n                sale_id, product_id, variant_id, product_name, qty, price, total, cost,\n                wholesale_regular_price, wholesale_savings, wholesale_tier_min_qty, wholesale_unit_label,\n                location_id, location, batch_no, expire_date\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id\n            "
   },
   {
-    "source": "sales.rs:274",
+    "source": "sales.rs:276",
     "sql": "INSERT INTO rust_checkout_requests(request_id,fingerprint,sale_id) VALUES($1,$2,$3)"
   },
   {
-    "source": "sales.rs:307",
+    "source": "sales.rs:309",
     "sql": "SET LOCAL lock_timeout='10s'"
   },
   {
-    "source": "sales.rs:318",
+    "source": "sales.rs:320",
     "sql": "SELECT pg_advisory_xact_lock(hashtextextended($1,0))"
   },
   {
-    "source": "sales.rs:323",
+    "source": "sales.rs:325",
     "sql": "SELECT fingerprint,sale_id FROM rust_checkout_requests WHERE request_id=$1"
   },
   {
-    "source": "sales.rs:334",
+    "source": "sales.rs:336",
     "sql": "INSERT INTO rust_checkout_requests(request_id,fingerprint,sale_id) VALUES($1,$2,NULL)"
   },
   {
-    "source": "sales.rs:442",
+    "source": "sales.rs:444",
     "sql": "SELECT c.name,COALESCE(c.address,'') AS address FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1"
   },
   {
-    "source": "sales.rs:448",
+    "source": "sales.rs:450",
     "sql": "SET LOCAL lock_timeout='10s'"
   },
   {
-    "source": "sales.rs:455",
+    "source": "sales.rs:457",
     "sql": "SELECT COALESCE(status,'completed'),COALESCE(payment_type,''),COALESCE(invoice_no,''),customer_id FROM sales WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "sales.rs:466",
+    "source": "sales.rs:468",
     "sql": "SELECT id FROM customers WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "sales.rs:471",
+    "source": "sales.rs:473",
     "sql": "SELECT id,total_amount::float8,COALESCE(paid_amount,0)::float8,COALESCE(balance_amount,0)::float8,COALESCE(status,'pending') FROM credit_sales WHERE customer_id=$1 AND (sale_id=$2 OR (sale_id IS NULL AND invoice_no=$3)) FOR UPDATE"
   },
   {
-    "source": "sales.rs:488",
+    "source": "sales.rs:490",
     "sql": "UPDATE customers SET current_balance=GREATEST(0,COALESCE(current_balance,0)-$1::float8) WHERE id=$2"
   },
   {
-    "source": "sales.rs:490",
+    "source": "sales.rs:492",
     "sql": "UPDATE credit_sales SET status='refunded',balance_amount=0,notes=COALESCE(notes,'') || ' [REFUNDED: Rust POS receipt refund]' WHERE id=$1"
   },
   {
-    "source": "sales.rs:493",
+    "source": "sales.rs:495",
     "sql": "INSERT INTO credit_payments(credit_sale_id,customer_id,amount,payment_date,payment_method,note) VALUES($1,$2,$3::float8,$4,'refund','Rust POS receipt refund') RETURNING id"
   },
   {
-    "source": "sales.rs:497",
+    "source": "sales.rs:499",
     "sql": "INSERT INTO credit_adjustments(customer_id,credit_sale_id,amount,adjustment_type,reason,created_by) VALUES($1,$2,$3::float8,'refund','Receipt refund',$4)"
   },
   {
-    "source": "sales.rs:500",
+    "source": "sales.rs:502",
     "sql": "SELECT product_id,variant_id,COALESCE(qty,0)::float8 AS qty,COALESCE(refunded_qty,0)::float8 AS refunded,location_id,location,COALESCE(batch_no,'') AS batch,COALESCE(expire_date,'') AS expiry FROM sale_items WHERE sale_id=$1 ORDER BY product_id,variant_id,id FOR UPDATE"
   },
   {
-    "source": "sales.rs:508",
+    "source": "sales.rs:510",
     "sql": "SELECT COALESCE(stock,0)::float8,COALESCE(sold_by,'Each') FROM products WHERE id=$1 FOR UPDATE"
   },
   {
-    "source": "sales.rs:515",
+    "source": "sales.rs:517",
     "sql": "SELECT COALESCE(stock,0)::float8 FROM product_variants WHERE id=$1 AND product_id=$2 FOR UPDATE"
   },
   {
-    "source": "sales.rs:522",
+    "source": "sales.rs:524",
     "sql": "UPDATE product_variants SET stock=COALESCE(stock,0)+$1,updated_at=$2 WHERE id=$3"
   },
   {
-    "source": "sales.rs:530",
+    "source": "sales.rs:532",
     "sql": "UPDATE products SET stock=COALESCE(stock,0)+$1,last_updated=$2 WHERE id=$3"
   },
   {
-    "source": "sales.rs:547",
+    "source": "sales.rs:549",
     "sql": "INSERT INTO variant_stock_batches(product_id,variant_id,location,batch_no,expire_date,quantity,expiry_unknown) VALUES($1,$2,$3,$4,$5,$6,0) ON CONFLICT(product_id,variant_id,location,batch_no,expire_date) DO UPDATE SET quantity=variant_stock_batches.quantity+EXCLUDED.quantity"
   },
   {
-    "source": "sales.rs:550",
+    "source": "sales.rs:552",
     "sql": "UPDATE product_locations SET quantity=COALESCE(quantity,0)+$1,last_updated=$2 WHERE id=$3 AND product_id=$4"
   },
   {
-    "source": "sales.rs:553",
+    "source": "sales.rs:555",
     "sql": "INSERT INTO product_locations(product_id,location,batch_no,expire_date,quantity) VALUES($1,$2,$3,$4,$5) ON CONFLICT(product_id,location,batch_no,expire_date) DO UPDATE SET quantity=product_locations.quantity+EXCLUDED.quantity,last_updated=EXCLUDED.last_updated"
   },
   {
-    "source": "sales.rs:558",
+    "source": "sales.rs:560",
     "sql": "INSERT INTO stock_movements(product_id,variant_id,type,quantity,old_stock,new_stock,reason,reference,created_by,location,created_at) VALUES($1,$2,'refund',$3,$4,$5,'Receipt refund',$6,$9,$7,$8)"
   },
   {
-    "source": "sales.rs:562",
+    "source": "sales.rs:564",
     "sql": "UPDATE sale_items SET refunded_qty=qty,refund_reason='Receipt refund' WHERE sale_id=$1"
   },
   {
-    "source": "sales.rs:567",
+    "source": "sales.rs:569",
     "sql": "UPDATE sales SET status='refunded' WHERE id=$1"
   },
   {

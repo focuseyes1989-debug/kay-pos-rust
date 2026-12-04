@@ -8,11 +8,13 @@ use pos_core::{
 #[component]
 pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
     let connection = db_form.clone();
+    let mut archived_view=use_signal(||false);
     let mut loaded = use_resource(move || {
         let form = connection.clone();
+        let archived=archived_view();
         async move {
             let result =
-                async { customers::list(&connect(&form.database_config()?).await?).await }.await;
+                async { customers::list_by_status(&connect(&form.database_config()?).await?,archived).await }.await;
             result.map_err(|err: anyhow::Error| format!("{err:#}"))
         }
     });
@@ -23,11 +25,13 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
     let mut editor = use_signal(|| None::<Customer>);
     let mut error = use_signal(String::new);
     let mut status = use_signal(String::new);
+    let mut archive_notice=use_signal(String::new);
     let mut more = use_signal(|| false);
     let mut action = use_signal(String::new);
     let mut exporting = use_signal(|| false);
     let mut points_history=use_signal(||None::<Customer>);
     let session=use_context::<Signal<Option<pos_core::auth::Session>>>();
+    let can_archive=session.read().as_ref().is_some_and(|actor|actor.allows(pos_core::auth::Permission::Manage));
     use_effect(move || {
         let value = query();
         if *applied_query.peek() != value { applied_query.set(value); page.set(0); selected.set(None); }
@@ -38,7 +42,7 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
         Some(Ok(rows)) => rows
             .iter()
             .filter(|c| {
-                format!("{} {} {}", c.name, c.phone, c.email)
+                c.archived==archived_view() && format!("{} {} {}", c.name, c.phone, c.email)
                     .to_lowercase()
                     .contains(&search)
             })
@@ -51,6 +55,11 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
     rsx! {
         section { class: "customers_page customers_touch",
             button { hidden:true, "data-page-refresh":"true", disabled:!loaded.finished(), onclick:move |_|loaded.restart() }
+            div {class:"receipt_tabs",role:"tablist",aria_label:"Customer status",
+                for (archived,label) in [(false,"Active"),(true,"Archived")] {
+                    button {r#type:"button",role:"tab","data-customer-action":if archived{"show-archived"}else{"show-active"},aria_selected:archived_view()==archived,class:if archived_view()==archived{"active"}else{""},disabled:!loaded.finished(),onclick:move |_|{archived_view.set(archived);selected.set(None);page.set(0);more.set(false);},"{label}"}
+                }
+            }
             div { class: "customers_touch_search",
                 label { "Search customers"
                     input { r#type: "search", placeholder: "Customer name, phone or email", value: "{query}",
@@ -61,15 +70,16 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
 
                 button { onclick: move |_| { query.set(String::new()); applied_query.set(String::new()); page.set(0); selected.set(None); loaded.restart(); }, "Reset" }
                 div { class: "customers_actions",
-                    button { class: "customer_primary", onclick: move |_| editor.set(Some(Customer::default())), crate::icons::ActionLabel { label:"+ Add customer" } }
+                    button { class: "customer_primary", disabled:archived_view(),onclick: move |_| editor.set(Some(Customer::default())), crate::icons::ActionLabel { label:"+ Add customer" } }
                     div { class: "customer_more", onkeydown: move |event| { if event.key() == Key::Escape { more.set(false); } },
                         button { aria_expanded: more(), onclick: move |_| more.set(!more()), "More..." }
                         if more() {
                             div { class: "customer_menu_dismiss", onclick: move |_| more.set(false) }
                             div { class: "customer_more_menu",
-                                button { disabled: selected().is_none(), onclick: move |_| { more.set(false); editor.set(selected()); }, crate::icons::ActionLabel { label:"Edit" } }
+                                button { disabled: archived_view()||selected().is_none(), onclick: move |_| { more.set(false); editor.set(selected()); }, crate::icons::ActionLabel { label:"Edit" } }
+                                button {disabled:!can_archive||selected().is_none(),onclick:move |_|{more.set(false);action.set(if archived_view(){"Restore"}else{"Archive"}.into());},if archived_view(){"Restore customer"}else{"Archive customer"}}
                                 for label in ["Credit Sale", "Payment Collection", "Ledger", "Outstanding Report", "Delete"] {
-                                    button { disabled: label != "Outstanding Report" && selected().is_none(), onclick: move |_| { more.set(false); action.set(label.into()); }, crate::icons::ActionLabel {label} }
+                                    button { disabled: (label != "Outstanding Report" && selected().is_none())||(archived_view()&&label=="Credit Sale"), onclick: move |_| { more.set(false); action.set(label.into()); }, crate::icons::ActionLabel {label} }
                                 }
                                 button { disabled: exporting() || !matches!(state.as_ref(), Some(Ok(_))), onclick: {
                                     let rows = rows.clone();
@@ -96,10 +106,12 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
             if !status().is_empty() { div { role: "status", class: "customers_notice", "{status}" } }
             div { class: "customers_touch_columns",
                 section { class: "customers_touch_list",
-                    h3 { crate::icons::ActionLabel { label:"Customers" } }
+                    h3 {if archived_view(){"Archived customers"}else{crate::icons::ActionLabel { label:"Customers" }}}
+                    if archived_view(){p {class:"customers_notice","Archived customers are hidden from Sales. Their balances and transaction history are retained."}}
                     p { class: "customer_list_count", "{rows.len()} customers · Page {current + 1} of {pages}" }
                         for customer in rows.iter().skip(current * 25).take(25) {
                             button { key: "{customer.id}", class: if selected().as_ref().map(|c| c.id) == Some(customer.id) { "customer_list_item selected" } else { "customer_list_item" },
+                                "data-customer-action":format!("select-{}",customer.id),
                                 aria_pressed: selected().as_ref().map(|c| c.id) == Some(customer.id),
                                 "data-search-value":customer.name.clone(),"data-search-detail":format!("{} · #{}",customer.phone,customer.id),"data-search-match":format!("{} {} {}",customer.name,customer.phone,customer.email),
                                 onclick: { let customer = customer.clone(); move |_| selected.set(Some(customer.clone())) },
@@ -123,7 +135,7 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
                         div { class: "customer_detail_content",
                         header { class: "customer_detail_header",
                             span { class: "customer_avatar", {customer.name.chars().next().unwrap_or('?').to_string()} }
-                            div { h3 { "{customer.name}" } small { "Customer #{customer.id}" } }
+                            div { h3 { "{customer.name}" } small { "Customer #{customer.id}" } if customer.archived {small {"Archived"}} }
                         }
                         dl { class: "customer_contact",
                             dt { "Phone" } dd { "{contact(&customer.phone)}" }
@@ -143,8 +155,9 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
                         div { class: "customer_detail_actions",
                             button { class: "customer_icon_action", title: "Points history", aria_label: "Points history", onclick: move |_| points_history.set(selected()), crate::icons::Icon { name:"history" } }
                             button { class: "customer_icon_action", title: "View ledger", aria_label: "View ledger", onclick: move |_| action.set("Ledger".into()), crate::icons::Icon { name:"receipt" } }
-                            button { class: "customer_icon_action", title: "Edit", aria_label: "Edit", onclick: move |_| editor.set(selected()), crate::icons::Icon { name:"edit" } }
+                            button { class: "customer_icon_action", title: "Edit", aria_label: "Edit",disabled:customer.archived, onclick: move |_| editor.set(selected()), crate::icons::Icon { name:"edit" } }
                             button { class: "customer_icon_action customer_delete_action", title: "Delete", aria_label: "Delete", onclick: move |_| action.set("Delete".into()), crate::icons::Icon { name:"delete" } }
+                            button {"data-customer-action":if customer.archived{"restore"}else{"archive"},disabled:!can_archive,onclick:move |_|action.set(if archived_view(){"Restore"}else{"Archive"}.into()),if customer.archived{"Restore customer"}else{"Archive customer"}}
                             button { class: "customer_primary", onclick: move |_| action.set("Payment Collection".into()), crate::icons::ActionLabel { label:"Payment Collection" } }
                         }
                     } else {
@@ -163,12 +176,18 @@ pub fn CustomersPage(db_form: DbForm, on_sales: EventHandler<()>) -> Element {
         if !action().is_empty() {
             CustomerAction { action: action(), customer: selected(), db_form: db_form.clone(),
                 on_close: move |_| action.set(String::new()),
-                on_saved: move |_| { action.set(String::new()); selected.set(None); status.set("Customer transaction saved.".into()); loaded.restart(); },
+                on_saved: move |_| {
+                    let kind=action();action.set(String::new());selected.set(None);loaded.restart();
+                    if kind=="Archive" {archive_notice.set("Customer archived. Sales, credit balances and receipt history have been retained.".into());}
+                    else if kind=="Restore" {archive_notice.set("Customer restored. The customer is available in the active list and Sales again.".into());}
+                    else {status.set("Customer transaction saved.".into());}
+                },
                 on_error: move |message| error.set(message)
             }
         }
         if let Some(c)=points_history(){if let Some(actor)=session(){crate::loyalty::History{db_form:db_form.clone(),actor,customer_id:c.id,name:c.name,onclose:move |_|points_history.set(None)}}}
         if !error().is_empty() { MessageBox { title: "Customer Error".to_string(), message: error(), on_close: move |_| error.set(String::new()) } }
+        if !archive_notice().is_empty() {MessageBox {title:"Customers".to_string(),message:archive_notice(),on_close:move |_|archive_notice.set(String::new())}}
     }
 }
 
@@ -306,6 +325,8 @@ fn CustomerAction(
                     if let Some(customer) = &customer { p { "{customer.name}" } }
                 }
                 if action == "Delete" { p { "Permanently delete this customer?" } }
+                if action == "Archive" {p {"Hide this customer from the active customer list and new Sales selections? Sales, invoices, credit balances and history will be kept. You can collect outstanding payments from the Archived list or restore this customer later."}}
+                if action == "Restore" {p {"Restore this customer to the active customer list and Sales selections? Existing balances and history will remain unchanged."}}
                 if let Some(Err(message)) = state.as_ref() { p { role: "alert", "{message}" } }
                 if state.is_none() { p { "Loading..." } }
                 if report {
@@ -358,9 +379,9 @@ fn CustomerAction(
                     }
                 }
                 div { class: "customers_actions",
-                    button { disabled: saving(), onclick: move |_| on_close.call(()), crate::icons::ActionLabel { label:"Close" } }
+                    button { "data-customer-action":format!("close-{}",action.to_lowercase()),disabled: saving(), onclick: move |_| on_close.call(()), crate::icons::ActionLabel { label:"Close" } }
                     if !report {
-                        button { class: "customer_primary", disabled: saving() || !matches!(state.as_ref(),Some(Ok(_))), onclick: move |_| {
+                        button { class: "customer_primary","data-customer-action":format!("confirm-{}",action.to_lowercase()), disabled: saving() || !matches!(state.as_ref(),Some(Ok(_))), onclick: move |_| {
                             if saving() { return; }
                             let Some(id) = customer_id else { return; };
                             let values = fields(); let form = db_form.clone(); let kind = save_action.clone(); let invoice = invoice_id(); let method = method();
@@ -373,13 +394,14 @@ fn CustomerAction(
                                         "Credit Sale" => customer_credit::create(&pool,&session().ok_or_else(||anyhow::anyhow!("Sign in again"))?,id,get("Invoice"),get("Total"),get("Paid"),get("Date"),get("Due date"),get("Notes")).await,
                                         "Payment Collection" => customer_credit::collect(&pool,&session().ok_or_else(||anyhow::anyhow!("Sign in again"))?,id,if invoice == 0 { None } else { Some(invoice) },get("Amount"),get("Date"),&method,get("Reference"),get("Notes")).await,
                                         "Delete" => customer_credit::delete(&pool,id,get("Admin username"),get("Admin password")).await,
+                                        "Archive"|"Restore" => customers::set_archived(&pool,&session().ok_or_else(||anyhow::anyhow!("Sign in again"))?,id,kind=="Archive").await,
                                         _ => Ok(()),
                                     }
                                 }.await;
                                 saving.set(false);
                                 match result { Ok(()) => on_saved.call(()), Err(err) => on_error.call(format!("{err:#}")) }
                             });
-                        }, if saving() { "Saving..." } else if action == "Delete" { "Delete Customer" } else { crate::icons::ActionLabel { label:"Save" } } }
+                        }, if saving() { "Saving..." } else if action == "Delete" { "Delete Customer" } else if action == "Archive" {"Archive customer"} else if action == "Restore" {"Restore customer"} else { crate::icons::ActionLabel { label:"Save" } } }
                     }
                 }
             }
@@ -430,5 +452,81 @@ fn CustomerEditor(
                 }
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+mod archive_ui_tests {
+    use super::*;
+    use dioxus::dioxus_core::{AttributeValue,DynamicNode,ListenerCallback};
+    use std::rc::Rc;
+    #[derive(Props,Clone,PartialEq)]
+    struct ProbeProps { form:DbForm, actor:pos_core::auth::Session }
+    fn probe(props:ProbeProps)->Element {
+        let session=use_signal(||Some(props.actor.clone()));
+        use_context_provider(move ||session);
+        rsx!{CustomersPage{db_form:props.form,on_sales:move |_|{}}}
+    }
+    fn callbacks(dom:&VirtualDom,node:&VNode,action:Option<&str>,out:&mut Vec<ListenerCallback>) {
+        let mut elements=std::collections::BTreeMap::new();
+        for (index,attrs) in node.dynamic_attrs.iter().enumerate() {
+            elements.entry(node.template.attr_paths[index]).or_insert_with(Vec::new).extend(attrs.iter());
+        }
+        for attrs in elements.values() {
+            let matches=action.is_none() || attrs.iter().any(|a|a.name=="data-customer-action"&&matches!(&a.value,AttributeValue::Text(value) if Some(value.as_str())==action));
+            let disabled=attrs.iter().any(|a|a.name=="disabled"&&matches!(&a.value,AttributeValue::Bool(true)));
+            if matches&&!disabled {for attr in attrs.iter(){if attr.name=="onclick" {if let AttributeValue::Listener(callback)=&attr.value{out.push(callback.clone());}}}}
+        }
+        for (index,child) in node.dynamic_nodes.iter().enumerate() {match child {
+            DynamicNode::Fragment(nodes)=>for child in nodes {callbacks(dom,child,action,out)},
+            DynamicNode::Component(component)=>if let Some(scope)=component.mounted_scope(index,node,dom){callbacks(dom,scope.root_node(),action,out)},
+            _=>{}
+        }}
+    }
+    async fn pump(dom:&mut VirtualDom) {
+        let end=tokio::time::Instant::now()+std::time::Duration::from_millis(250);
+        loop {tokio::select!{_=dom.wait_for_work()=>{dom.render_immediate_to_vec();},_=tokio::time::sleep_until(end)=>break}}
+    }
+    async fn click(dom:&mut VirtualDom,action:Option<&str>) {
+        let mut found=Vec::new();
+        for _ in 0..20 { callbacks(dom,dom.base_scope().root_node(),action,&mut found); if !found.is_empty(){break;} pump(dom).await; }
+        let callback=if action.is_some(){found.first()}else{found.last()}.unwrap_or_else(||panic!("enabled customer action {action:?}")).clone();
+        dom.in_scope(ScopeId::APP,||callback.call(Event::new(Rc::new(dioxus::html::PlatformEventData::new(Box::new(dioxus::html::SerializedMouseData::default()))),true)));
+        dom.render_immediate_to_vec();pump(dom).await;
+    }
+    #[tokio::test(flavor="current_thread")]
+    async fn archive_cancel_archive_and_restore_refresh_the_correct_customer_list()->anyhow::Result<()> {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let directory=tempfile::tempdir()?;
+        let path=directory.path().join("customers.db");
+        let pool=pos_core::sqlite::connect(&format!("sqlite://{}",path.display())).await?;
+        pos_core::sqlite::create_initial_admin(&pool,"owner","test-password").await?;
+        let actor=pos_core::auth::login(&pool,"owner","test-password").await?;
+        pos_core::storage::query("INSERT INTO customers(id,name) VALUES(1,'Archive UI Customer')").execute(&pool).await?;
+        let form=DbForm{standalone:true,sqlite_path:path.to_string_lossy().into_owned(),..Default::default()};
+        let mut dom=VirtualDom::new_with_props(probe,ProbeProps{form,actor});
+        dom.rebuild_in_place();pump(&mut dom).await;
+        click(&mut dom,Some("select-1")).await;
+        click(&mut dom,Some("archive")).await;
+        click(&mut dom,Some("close-archive")).await;
+        assert_eq!(customers::list(&pool).await?.len(),1,"Cancel cannot archive a customer");
+        click(&mut dom,Some("archive")).await;
+        click(&mut dom,Some("confirm-archive")).await;
+        assert!(customers::list(&pool).await?.is_empty());
+        click(&mut dom,None).await; // Success message OK is the final button.
+        let mut active=Vec::new();callbacks(&dom,dom.base_scope().root_node(),Some("select-1"),&mut active);
+        assert!(active.is_empty(),"Archived row must disappear from Active without reopening the page");
+        click(&mut dom,Some("show-archived")).await;
+        click(&mut dom,Some("select-1")).await;
+        click(&mut dom,Some("restore")).await;
+        click(&mut dom,Some("confirm-restore")).await;
+        assert_eq!(customers::list(&pool).await?.len(),1);
+        assert!(customers::list_by_status(&pool,true).await?.is_empty());
+        click(&mut dom,None).await;
+        click(&mut dom,Some("show-active")).await;
+        click(&mut dom,Some("select-1")).await;
+        drop(dom);pool.close().await;
+        Ok(())
     }
 }

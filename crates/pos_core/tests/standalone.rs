@@ -46,6 +46,118 @@ fn draft(method: &str, paid: f64) -> SaleDraft {
     }
 }
 #[tokio::test]
+async fn customer_archive_restore_preserves_history_credit_and_checkout_recovery() -> Result<()> {
+    use pos_core::{customers,customer_credit};
+    let (_dir,pool,actor)=fixture().await?;
+    let request=draft("Credit",0.0);
+    let receipt=complete_sale(&pool,&request,&actor).await?;
+    let invoice=customer_credit::invoices(&pool,Some(1)).await?.remove(0).id;
+    customer_credit::collect(&pool,&actor,1,Some(invoice),"5000","2026-12-04","Cash","","before archive").await?;
+    let before=customers::list(&pool).await?.remove(0);
+    let detail=pos_core::get_receipt_detail(&pool,receipt.id).await?;
+    s::query("INSERT INTO users(username,role,password_hash,salt,is_active) SELECT 'cashier','cashier',password_hash,salt,1 FROM users WHERE username='owner'").execute(&pool).await?;
+    let cashier=auth::login(&pool,"cashier","test-password").await?;
+    assert!(customers::set_archived(&pool,&cashier,1,true).await.is_err());
+    assert_eq!(customers::list(&pool).await?.len(),1);
+    customers::set_archived(&pool,&actor,1,true).await?;
+    customers::set_archived(&pool,&actor,1,true).await?;
+    assert!(customers::list(&pool).await?.is_empty(),"Active list and Sales picker must exclude archived customers");
+    let archived=customers::list_by_status(&pool,true).await?;
+    assert_eq!(archived.len(),1);assert!(archived[0].archived);
+    let mut expected=before.clone();expected.archived=true;assert_eq!(archived[0],expected);
+    assert_eq!(customer_credit::invoices(&pool,Some(1)).await?[0].balance,"15000".parse::<rust_decimal::Decimal>()?);
+    assert_eq!(customer_credit::payments(&pool,1).await?.len(),1);
+    assert_eq!(pos_core::get_receipt_detail(&pool,receipt.id).await?.customer,detail.customer);
+    assert_eq!(complete_sale(&pool,&request,&actor).await?.id,receipt.id,"Committed receipt retry must still work after archive");
+    for method in ["Credit","Cash"] {
+        let blocked=complete_sale(&pool,&draft(method,if method=="Cash"{20000.0}else{0.0}),&actor).await;
+        assert!(blocked.unwrap_err().to_string().contains("archived"));
+    }
+    assert!(customer_credit::create(&pool,&actor,1,"ARCHIVED-NEW","1000","0","2026-12-04","2026-12-10","").await.unwrap_err().to_string().contains("archived"));
+    assert!(customers::set_archived(&pool,&cashier,1,false).await.is_err());
+    // Archived outstanding debts remain accessible and collectible.
+    customer_credit::collect(&pool,&actor,1,Some(invoice),"15000","2026-12-04","Cash","","after archive").await?;
+    assert_eq!(customer_credit::invoices(&pool,Some(1)).await?[0].status,"paid");
+    customers::set_archived(&pool,&actor,1,false).await?;
+    assert!(customers::list_by_status(&pool,true).await?.is_empty());
+    let restored=customers::list(&pool).await?.remove(0);
+    assert!(!restored.archived);assert_eq!(restored.id,before.id);assert_eq!(restored.name,before.name);
+    assert_eq!(restored.current_balance,0.0);assert_eq!(restored.total_visit,before.total_visit);
+    assert_eq!(restored.total_spent,before.total_spent);assert_eq!(restored.points,before.points);
+    assert_eq!(customer_credit::payments(&pool,1).await?.len(),2);
+    assert_eq!(s::query_scalar::<_,i64>("SELECT COUNT(*) FROM sales").fetch_one(&pool).await?,1);
+    assert_eq!(s::query_scalar::<_,f64>("SELECT stock FROM products WHERE id=1").fetch_one(&pool).await?,9.0);
+    complete_sale(&pool,&draft("Cash",20000.0),&actor).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn customer_archive_survives_snapshot_export_import_and_legacy_upgrade() -> Result<()> {
+    use pos_core::{customers,data_transfer};
+    let (directory,pool,actor)=fixture().await?;
+    let receipt=complete_sale(&pool,&draft("Cash",20000.0),&actor).await?;
+    customers::set_archived(&pool,&actor,1,true).await?;
+    let export=directory.path().join("archived-export.db");
+    data_transfer::export(&pool,&actor,&export).await?;
+    let imported=directory.path().join("archived-import.db");
+    data_transfer::import(&export,&imported).await?;
+    let copy=sqlite::connect(&format!("sqlite://{}",imported.display())).await?;
+    assert!(customers::list(&copy).await?.is_empty());
+    assert_eq!(customers::list_by_status(&copy,true).await?.len(),1);
+    assert_eq!(pos_core::get_receipt_detail(&copy,receipt.id).await?.customer.unwrap().name,"ဦးအောင်သန်း");
+    let copy_actor=auth::login(&copy,"owner","test-password").await?;
+    customers::set_archived(&copy,&copy_actor,1,false).await?;
+    assert_eq!(customers::list(&copy).await?.len(),1);
+    assert!(customers::list(&pool).await?.is_empty(),"Restoring a copy cannot alter the source shop");
+    copy.close().await;pool.close().await;
+    // A pre-feature backup remains importable; opening it safely adds the
+    // optional archive table, leaving every existing customer active.
+    let legacy=sqlite::connect(&format!("sqlite://{}",export.display())).await?;
+    s::query("DROP TABLE rust_customer_archive").execute(&legacy).await?;legacy.close().await;
+    let old_copy=directory.path().join("legacy-import.db");
+    data_transfer::import(&export,&old_copy).await?;
+    let old_pool=sqlite::connect(&format!("sqlite://{}",old_copy.display())).await?;
+    assert_eq!(customers::list(&old_pool).await?.len(),1);
+    assert!(customers::list_by_status(&old_pool,true).await?.is_empty());
+    old_pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore="requires disposable PostgreSQL on port 55487"]
+async fn postgres_customer_archive_schema_active_filter_and_restore() -> Result<()> {
+    use pos_core::customers;
+    let url=std::env::var("P1_TEST_DATABASE_URL")?;
+    anyhow::ensure!(url.contains("127.0.0.1:55487/"),"Use isolated PostgreSQL only");
+    let (_directory,local,actor)=fixture().await?;
+    let (hash,salt):(String,String)=s::query_as("SELECT password_hash,salt FROM users WHERE username='owner'").fetch_one(&local).await?;
+    let bootstrap=::sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await?;
+    let schema=format!("archive_{}",auth::new_request_id().replace("RUST-",""));
+    ::sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&bootstrap).await?;
+    let search_path=schema.clone();
+    let native=::sqlx::postgres::PgPoolOptions::new().max_connections(3).after_connect(move|connection,_|{
+        let command=format!("SET search_path TO {search_path}");
+        Box::pin(async move {::sqlx::query(&command).execute(connection).await?;Ok(())})
+    }).connect(&url).await?;
+    let pool:s::Pool=native.into();
+    s::raw_sql(include_str!("fixtures/checkout.sql")).execute(&pool).await?;
+    s::raw_sql("ALTER TABLE customers ADD COLUMN name text,ADD COLUMN phone text,ADD COLUMN email text,ADD COLUMN address text,ADD COLUMN points int DEFAULT 0; UPDATE customers SET name='Archive Customer' WHERE id=1;").execute(&pool).await?;
+    s::query("INSERT INTO users(id,username,role,password_hash,salt,is_active) VALUES(1,'owner','admin',$1,$2,1)").bind(hash).bind(salt).execute(&pool).await?;
+    customers::ensure_schema(&pool).await?;customers::ensure_schema(&pool).await?;
+    let before=customers::list(&pool).await?.remove(0);
+    customers::set_archived(&pool,&actor,1,true).await?;
+    assert!(customers::list(&pool).await?.is_empty());
+    let archived=customers::list_by_status(&pool,true).await?.remove(0);
+    assert!(archived.archived);assert_eq!(archived.name,before.name);assert_eq!(archived.current_balance,before.current_balance);
+    customers::set_archived(&pool,&actor,1,false).await?;
+    assert_eq!(customers::list(&pool).await?.remove(0),before);
+    assert!(customers::list_by_status(&pool,true).await?.is_empty());
+    pool.close().await;local.close().await;
+    ::sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&bootstrap).await?;
+    bootstrap.close().await;
+    Ok(())
+}
+#[tokio::test]
 async fn standalone_credit_collection_retry_refund_and_reopen() -> Result<()> {
     let (dir, pool, actor) = fixture().await?;
     let request = draft("Credit", 0.0);

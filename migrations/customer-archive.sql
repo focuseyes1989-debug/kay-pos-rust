@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS rust_customer_archive (
+    customer_id INTEGER PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE,
+    archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    archived_by TEXT NOT NULL
+);

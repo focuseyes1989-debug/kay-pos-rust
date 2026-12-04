@@ -35,6 +35,7 @@ pub async fn complete_sale(
     crate::warranty::validate_sale_serials(draft)?;
     if draft.items.iter().any(|i|!i.serials.is_empty()) {crate::warranty::ensure_schema(pool).await?;}
     if draft.location_id.is_some(){crate::locations::ensure_schema(pool).await?;}
+    if draft.customer_id.is_some(){crate::customers::ensure_schema(pool).await?;}
     let fingerprint = crate::auth::fingerprint(&serde_json::to_vec(draft)?);
     let mut tx = pool
         .begin()
@@ -161,6 +162,7 @@ pub async fn complete_sale(
     let net_profit = total - cogs;
     if let Some(customer) = draft.customer_id {
         let (limit,balance):(f64,f64)=sqlx::query_as("SELECT COALESCE(credit_limit,0)::float8,COALESCE(current_balance,0)::float8 FROM customers WHERE id=$1 FOR UPDATE").bind(customer).fetch_one(&mut *tx).await?;
+        crate::customers::require_active(&mut tx,customer).await?;
         if credit {
             let enabled: Option<String> = sqlx::query_scalar(
                 "SELECT COALESCE(value,'1') FROM settings WHERE key='credit_limit_enabled'",
