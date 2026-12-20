@@ -42,7 +42,7 @@ for path in sorted((ROOT / 'crates/pos_core/src').glob('*.rs')):
             continue
         if '{' in sql or '...' in sql or sql in ('SELECT category,COUNT', 'SELECT item,COUNT', 'SELECT category, COUNT', 'SELECT item, COUNT'):
             continue
-        if path.name == 'sale_summary.rs' and sql.lstrip().startswith('WITH window_sales'):
+        if path.name == 'sale_summary.rs' and re.search(r'const GROUP_LINES:\s*&str\s*=\s*$', source[:match.start()]):
             sql += ' SELECT * FROM lines'
         queries.append({'source': path.name + ':' + str(source[:match.start()].count('\n') + 1), 'sql': sql})
 for path in sorted((ROOT / 'crates/pos_core/src').glob('*.sql')):

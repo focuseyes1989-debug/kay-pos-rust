@@ -46,6 +46,38 @@ fn draft(method: &str, paid: f64) -> SaleDraft {
     }
 }
 #[tokio::test]
+async fn summary_parent_rolls_all_category_levels_into_main_without_double_counting() -> Result<()> {
+    let (_dir,pool,_actor)=fixture().await?;
+    s::query("INSERT INTO categories(id,name,parent_id) VALUES(1000,'Stationary Group',NULL),(1001,'Equipment',1000),(1002,'Printers',1001),(1003,'Laser Printers',1002),(2000,'Service Group',NULL),(2001,'Services',2000),(3000,'Cycle A',NULL),(3001,'Cycle B',3000)").execute(&pool).await?;
+    s::query("UPDATE categories SET parent_id=3001 WHERE id=3000").execute(&pool).await?;
+    s::query("UPDATE products SET category_id=1000,category='Stationary Group' WHERE id=1").execute(&pool).await?;
+    s::query("INSERT INTO products(id,name,category_id,category,cost) VALUES(2,'Equipment item',1001,'Equipment',2),(3,'Printer',1002,'Printers',3),(4,'Laser',1003,'Laser Printers',4),(5,'Legacy printer',NULL,'Printers',5),(6,'Service',2001,'Services',2),(7,'Uncategorized',NULL,NULL,1),(8,'Cycle item A',3000,'Cycle A',1),(9,'Cycle item B',3001,'Cycle B',1)").execute(&pool).await?;
+    s::query("INSERT INTO sales(id,invoice_no,total,payment,discount_amount,status,payment_type,created_at) VALUES(100,'ROOT-1',54,54,6,'completed','Cash','2026-12-18 09:00:00'),(101,'ROOT-2',81,81,9,'completed','Cash','2026-12-18 10:00:00'),(102,'SERVICE',7,7,0,'completed','Cash','2026-12-18 11:00:00'),(103,'UNKNOWN',3,3,0,'completed','Cash','2026-12-18 12:00:00'),(104,'CYCLES',9,9,0,'completed','Cash','2026-12-18 13:00:00'),(105,'NEXT-DAY',999,999,0,'completed','Cash','2026-12-19 00:00:00'),(106,'REFUNDED',999,999,0,'refunded','Cash','2026-12-18 14:00:00')").execute(&pool).await?;
+    s::query("INSERT INTO sale_items(sale_id,product_id,product_name,qty,price,total,cost) VALUES(100,1,'Root item',1,10,10,1),(100,2,'Equipment item',1,20,20,2),(100,3,'Printer',1,30,30,3),(101,4,'Laser',1,40,40,4),(101,5,'Legacy printer',1,50,50,5),(102,6,'Service',1,7,7,2),(103,7,'Uncategorized',1,3,3,1),(104,8,'Cycle item A',1,4,4,1),(104,9,'Cycle item B',1,5,5,1),(105,3,'Printer',1,999,999,1),(106,3,'Printer',1,999,999,1)").execute(&pool).await?;
+    let report=pos_core::sale_summary::load(&pool,"2026-12-18","2026-12-18").await?;
+    let main=report.groups[1].iter().find(|r|r.label=="Stationary Group").unwrap();
+    assert_eq!((main.receipts,main.quantity),(2,5.0));
+    assert_eq!((main.gross,main.discount,main.net,main.cost),(150.0,15.0,135.0,15.0));
+    assert!(!report.groups[1].iter().any(|r|["Equipment","Printers","Laser Printers"].contains(&r.label.as_str())));
+    assert!(report.groups[0].iter().any(|r|r.label=="Laser Printers"),"Categories tab must retain child detail");
+    assert!(report.groups[1].iter().any(|r|r.label=="Service Group"&&r.net==7.0));
+    assert!(report.groups[1].iter().any(|r|r.label=="Uncategorized"&&r.net==3.0));
+    assert!(report.groups[1].iter().any(|r|r.label=="Cycle A"&&r.net==4.0));
+    assert!(report.groups[1].iter().any(|r|r.label=="Cycle B"&&r.net==5.0));
+    for group in [&report.groups[0],&report.groups[1],&report.groups[2]] {
+        assert_eq!(group.iter().map(|r|r.gross).sum::<f64>(),169.0);
+        assert_eq!(group.iter().map(|r|r.discount).sum::<f64>(),15.0);
+        assert_eq!(group.iter().map(|r|r.net).sum::<f64>(),154.0);
+        assert_eq!(group.iter().map(|r|r.cost).sum::<f64>(),20.0);
+    }
+    assert_eq!(report.group_receipts[1],5);
+    assert_eq!(report.daily.iter().map(|r|r.sales).sum::<f64>(),154.0);
+    assert_eq!(s::query_scalar::<_,i64>("SELECT COUNT(*) FROM sale_items").fetch_one(&pool).await?,11);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn customer_archive_restore_preserves_history_credit_and_checkout_recovery() -> Result<()> {
     use pos_core::{customers,customer_credit};
     let (_dir,pool,actor)=fixture().await?;

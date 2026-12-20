@@ -99,14 +99,23 @@ pub struct ExpenseRow {
 }
 
 const GROUP_LINES: &str = r#"
-WITH window_sales AS (
+WITH RECURSIVE category_ancestry(category_id,ancestor_id) AS (
+ SELECT id,id FROM categories
+ UNION
+ SELECT a.category_id,c.parent_id FROM category_ancestry a
+ JOIN categories c ON c.id=a.ancestor_id WHERE c.parent_id IS NOT NULL
+), category_roots AS (
+ SELECT a.category_id,c.name FROM category_ancestry a
+ JOIN categories c ON c.id=a.ancestor_id
+ LEFT JOIN categories parent ON parent.id=c.parent_id WHERE parent.id IS NULL
+), window_sales AS (
  SELECT * FROM sales WHERE status='completed' AND created_at >= $1 AND created_at < $2
 ), raw AS (
  SELECT s.id AS sale_id,si.id AS line_id,
  COALESCE(si.product_name,'[Receipt without items]') AS item,
  COALESCE(NULLIF(TRIM(si.location),''),'Legacy / unassigned') AS location,
  COALESCE(c.name,p.category,'Uncategorized') AS category,
- COALESCE(parent.name,c.name,p.category,'Uncategorized') AS parent,
+ COALESCE(root.name,c.name,p.category,'Uncategorized') AS parent,
  COALESCE(si.qty,0)::numeric AS quantity,
  (COALESCE(si.qty,0)*COALESCE(si.price,0))::numeric AS gross,
  (COALESCE(si.qty,0)*COALESCE(si.cost,v.cost,p.cost,0))::numeric AS cost,
@@ -117,7 +126,7 @@ WITH window_sales AS (
  LEFT JOIN products p ON p.id=COALESCE(si.product_id,(SELECT p2.id FROM products p2 WHERE p2.name=si.product_name ORDER BY p2.id DESC LIMIT 1))
  LEFT JOIN product_variants v ON v.id=si.variant_id AND v.product_id=p.id
  LEFT JOIN categories c ON c.id=COALESCE(p.category_id,(SELECT c2.id FROM categories c2 WHERE c2.name=p.category ORDER BY c2.id DESC LIMIT 1))
- LEFT JOIN categories parent ON parent.id=c.parent_id
+ LEFT JOIN category_roots root ON root.category_id=c.id
 ), portions AS (
  SELECT *,ROW_NUMBER() OVER(PARTITION BY sale_id ORDER BY line_id) AS pos,
  COUNT(*) OVER(PARTITION BY sale_id) AS line_count,
