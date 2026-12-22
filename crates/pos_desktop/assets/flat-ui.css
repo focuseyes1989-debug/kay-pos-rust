@@ -1,0 +1,99 @@
+/* Flat is a screen-only, opt-in layer. Classic CSS, receipt/PDF output,
+   font metrics, combo positioning and modal stacking keep their own behavior. */
+@media screen {
+.shell.shell[data-ui-design="flat"] {
+  --control-height:36px;
+  --card-radius:6px;
+  --card-shadow:none;
+  --card-border:color-mix(in srgb,var(--ink) 12%,var(--panel));
+  --card-hover-border:color-mix(in srgb,var(--accent) 55%,var(--panel));
+  --flat-hover:color-mix(in srgb,var(--accent) 7%,var(--panel));
+  --flat-selected:color-mix(in srgb,var(--accent) 12%,var(--panel));
+  font-size:13px;
+}
+.shell.shell[data-ui-design="flat"] :is(.panel,.settings_card,.settings_action_card,.products_items,.customer_list,.customer_detail,
+ .customers_touch_list,.inventory_list,.inventory_detail,.phase4_panel,.phase6_panel,.expense_touch_list,.expense_history_header,
+ .dashboard_chart_card,.dashboard_more_metrics,.dashboard_tables>section,.warranty_card,.ai_insight_card,
+ .receipt_stat,.dashboard_metric,.dashboard_peak_stat,.erp_ops_metric,.summary_metrics>div,.employee_summary>div,
+ .expense_touch_summary>div,.budget_overview>div,.stock_transfer_product_stats>div,.comparison_totals article,
+ .expense_comparison_highlights section,.category_group_card) {
+  border:1px solid var(--card-border);
+  border-radius:6px;
+  box-shadow:none;
+}
+.shell.shell[data-ui-design="flat"] :is(.product_card,.cart_line,.transaction_item,.customer_list_item,.inventory_product,
+ .product_manage_row,.category_row,.location_stock_row,.users_settings_row,.expense_touch_item,.inventory_movement,
+ .warranty_unit,.warranty_line,.warranty_claim) {border-radius:5px;box-shadow:none;}
+.shell.shell[data-ui-design="flat"] :is(button.product_card,button.customer_list_item,button.inventory_product,
+ button.transaction_item,button.expense_touch_item,button.ai_insight_card):not(:disabled):hover {
+  box-shadow:none;transform:none;border-color:var(--card-hover-border);
+}
+.shell.shell[data-ui-design="flat"] :is(.panel_head,.settings_section>header,.products_items>header,.inventory_list>header) {
+  padding:10px 14px;gap:10px;align-items:center;border-bottom-color:var(--card-border);
+}
+.shell.shell[data-ui-design="flat"] :is(h1,h2,h3,h4) {letter-spacing:0;font-weight:600;}
+.shell.shell[data-ui-design="flat"] :is(.panel_head h2,.panel_head h3,.settings_section h2) {font-size:15px;margin:0;}
+.shell.shell[data-ui-design="flat"] :is(.toolbar,.page_toolbar,.settings_toolbar,.inventory_toolbar,.products_toolbar) {
+  gap:8px;align-items:center;
+}
+.shell.shell[data-ui-design="flat"] :is(button,input,select,textarea) {border-radius:5px;box-shadow:none;border-style:solid;border-width:1px;border-color:var(--line);}
+.shell.shell[data-ui-design="flat"] button:not(.product_card):not(.date_range_calendar button):not(.ui_icon_button) {
+  font-size:13px;
+}
+.shell.shell[data-ui-design="flat"] :is(button.primary,.primary_button,button.secondary,.secondary_button) {
+  box-shadow:none;border-radius:5px;
+}
+.shell.shell[data-ui-design="flat"] :is(button,input,select,textarea):focus-visible {
+  outline:2px solid var(--ae-focus,var(--accent));outline-offset:2px;
+}
+.shell.shell[data-ui-design="flat"] :is(button,input,select,textarea):disabled {cursor:not-allowed;}
+.shell.shell[data-ui-design="flat"] :is(.catalog_search,.settings_search,.category_search,.search_box,.search) {
+  border-radius:5px;box-shadow:none;
+}
+.shell.shell[data-ui-design="flat"] :is(.catalog_search,.settings_search,.category_search):focus-within {
+  outline:2px solid var(--ae-focus,var(--accent));outline-offset:1px;
+}
+.shell.shell[data-ui-design="flat"] .touch-combo-list {
+  border-radius:6px;box-shadow:0 4px 14px #0002;border-color:var(--card-border);
+}
+.shell.shell[data-ui-design="flat"] .touch-combo-list button.touch-combo-option {border-radius:4px;}
+.shell.shell[data-ui-design="flat"] :is(.tabs,.page_tabs,.settings_tabs,.segmented_tabs) {gap:4px;}
+.shell.shell[data-ui-design="flat"] :is(.tabs,.page_tabs,.settings_tabs,.segmented_tabs) button {
+  border-radius:5px;box-shadow:none;padding-inline:12px;
+}
+.shell.shell[data-ui-design="flat"] .categories {gap:6px;}
+.shell.shell[data-ui-design="flat"] .categories button.category {min-height:36px;padding-inline:11px;border-radius:5px;}
+.shell.shell[data-ui-design="flat"] .topbar {box-shadow:none;gap:12px;padding-inline:14px;}
+.shell.shell[data-ui-design="flat"] .topbar :is(.menu_button,.top_utility,.top_refresh,.top_nav button) {
+  border-radius:5px;box-shadow:none;
+}
+.shell.shell[data-ui-design="flat"] .side_menu {box-shadow:none;border-right:1px solid var(--card-border);}
+.shell.shell[data-ui-design="flat"] .side_menu button {border-radius:5px;}
+.shell.shell[data-ui-design="flat"] :is(.status_bar,.statusbar) {box-shadow:none;font-size:11px;}
+.shell.shell[data-ui-design="flat"] :is(.summary_metrics,.employee_summary,.expense_touch_summary,.dashboard_metrics) {gap:10px;}
+.shell.shell[data-ui-design="flat"] :is(.receipt_stat,.dashboard_metric,.erp_ops_metric,.summary_metrics>div,
+ .employee_summary>div,.expense_touch_summary>div,.stock_transfer_product_stats>div) {padding:12px 14px;}
+.shell.shell[data-ui-design="flat"] :is(.receipt_stat,.dashboard_metric,.summary_metrics>div) strong {
+  font-size:20px;font-weight:650;font-variant-numeric:tabular-nums;
+}
+.shell.shell[data-ui-design="flat"] table {border-collapse:collapse;font-variant-numeric:tabular-nums;}
+.shell.shell[data-ui-design="flat"] :is(th,td) {font-size:12px;padding-inline:12px;border-color:var(--card-border);}
+.shell.shell[data-ui-design="flat"] th {font-weight:600;}
+.shell.shell[data-ui-design="flat"] tbody tr:hover {background-color:var(--flat-hover);}
+.shell.shell[data-ui-design="flat"] :is(.product_body,.product_info) {padding:10px 11px;}
+.shell.shell[data-ui-design="flat"] .product_body strong {font-size:13px;font-weight:500;}
+.shell.shell[data-ui-design="flat"] :is(.product_badge,.product_mode,.receipt_status,.count_badge) {
+  border-radius:4px;box-shadow:none;
+}
+.shell.shell[data-ui-design="flat"] .cart_line {padding:10px 12px;}
+.shell.shell[data-ui-design="flat"] :is(.modal,.dialog,.db_dialog,.message_box,.stock_alert_dialog,dialog) {
+  border-radius:8px;box-shadow:0 10px 32px #0002;border:1px solid var(--card-border);
+}
+.shell.shell[data-ui-design="flat"] :is(.modal_header,.modal_head,.dialog_header,.dialog_head) {gap:10px;align-items:center;}
+.shell.shell[data-ui-design="flat"] :is(.modal_actions,.dialog_actions,.form_actions) {gap:8px;align-items:center;}
+.shell.shell[data-ui-design="flat"] :is(.settings_edit_fields,.tax_discount_inputs) {gap:12px;}
+.shell.shell[data-ui-design="flat"] .appearance_preferences .interface_style_help {
+  color:var(--muted);font-size:12px;line-height:1.8;max-width:720px;margin:0;
+}
+.shell.shell[data-ui-design="flat"] .appearance_preferences .appearance_theme {min-width:240px;}
+}

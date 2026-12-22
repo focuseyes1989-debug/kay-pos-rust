@@ -14,6 +14,7 @@ mod icons;
 mod appearance_colors;
 mod theme_editor;
 mod local_appearance;
+mod ui_design;
 mod employees;
 mod regional;
 mod language_switcher;
@@ -560,8 +561,10 @@ fn App() -> Element {
     rsx! {
         style { "{APP_CSS}" }
         style { "{theme_editor::stylesheet(&app_settings.read())}" }
+        style { "{ui_design::CSS}" }
         main { class: "shell",
             "data-theme": appearance_mode(&app_settings.read()),
+            "data-ui-design": ui_design::selection(&app_settings.read()),
             style: appearance_colors::style(&app_settings.read()),
             if !matches!(&*pending.read(), Ok(None)) {
                 pending_checkout::Recovery { pending, form: db_form.read().clone(), saving: checkout_saving,
@@ -1977,7 +1980,7 @@ fn SettingsCenterPage(
                             key: "{active_page}",
                             db_form: db_form.clone(), on_saved,
                             description: "Appearance and presets are saved on this computer.",
-                            rows: settings_rows(&settings, &["theme", "follow_system_theme", "window_resolution", "ui_header_color", "ui_status_color", "ui_button_color", "ui_hover_color", "ui_focus_color", "ui_category_color", "ui_product_hover_color", "ui_sidebar_color", "ui_icon_hover_color", "ui_theme_editor_v1", "ui_theme_preset_library_v1"])
+                            rows: settings_rows(&settings, &["ui_design", "theme", "follow_system_theme", "window_resolution", "ui_header_color", "ui_status_color", "ui_button_color", "ui_hover_color", "ui_focus_color", "ui_category_color", "ui_product_hover_color", "ui_sidebar_color", "ui_icon_hover_color", "ui_theme_editor_v1", "ui_theme_preset_library_v1"])
                         }
                     } else if active_page == "receipt" {
                         SettingsSection {
@@ -2305,6 +2308,23 @@ fn SettingsSection(
                     fieldset {
                         legend { "Display preferences" }
                         label { class: "appearance_theme",
+                            span { "Interface style" }
+                            select {
+                                aria_label: "Interface style",
+                                disabled: saving(),
+                                value: ui_design::value(draft.read().get(ui_design::KEY).or_else(|| original.iter().find(|(k,_)| k == ui_design::KEY).map(|(_,v)| v)).map(String::as_str)),
+                                onchange: move |event| { draft.write().insert(ui_design::KEY.into(), event.value()); notice.set(String::new()); },
+                                for (value,label) in [("classic","Classic — original interface"),("flat","Flat — clean & compact")] {
+                                    option {
+                                        value,
+                                        selected: ui_design::value(draft.read().get(ui_design::KEY).or_else(|| original.iter().find(|(k,_)| k == ui_design::KEY).map(|(_,v)| v)).map(String::as_str)) == value,
+                                        "{label}"
+                                    }
+                                }
+                            }
+                        }
+                        p { class: "interface_style_help", "Choose Classic to keep the original interface, or Flat for compact controls and clean surfaces. Save Settings applies the style on this computer. Light, Dark and your color presets work with both styles." }
+                        label { class: "appearance_theme",
                             span { "Theme" }
                             select {
                                 disabled: saving(),
@@ -2434,6 +2454,9 @@ fn SettingsSection(
                         }
                     }
                     for (key, value) in &values {
+                        if key == ui_design::KEY && !ui_design::valid(value) {
+                            error.set(true); notice.set("Choose Classic or Flat for the interface style.".into()); return;
+                        }
                         if key == theme_editor::KEY {
                             if let Err(message) = theme_editor::validate(value) { error.set(true); notice.set(message); return; }
                         }

@@ -6,6 +6,7 @@ use std::{
 };
 
 const KEYS: &[&str] = &[
+    "ui_design",
     "customer_display_editor_v1",
     "ui_theme_editor_v1",
     "ui_theme_preset_library_v1",
@@ -122,6 +123,25 @@ pub fn save(changes: &[(String, String)]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interface_style_roundtrips_locally_and_classic_preserves_existing_preferences() {
+        let temp=tempfile::tempdir().unwrap();
+        let a=temp.path().join("a.json"); let b=temp.path().join("b.json");
+        resolve_at(&a,shared("dark")).unwrap(); resolve_at(&b,shared("light")).unwrap();
+        assert_eq!(crate::ui_design::selection(&resolve_at(&a,shared("light")).unwrap()),"classic");
+        let paint=r##"{"light":{"header":{"color":"#123456","end":"#abcdef","kind":"linear","angle":90}},"dark":{},"presets":[]}"##;
+        save_at(&a,&[("ui_design".into(),"flat".into()),("ui_theme_editor_v1".into(),paint.into())]).unwrap();
+        let flat=resolve_at(&a,shared("light")).unwrap();
+        assert_eq!(crate::ui_design::selection(&flat),"flat"); assert_eq!(flat["theme"],"dark");
+        assert_eq!(crate::ui_design::selection(&resolve_at(&b,shared("dark")).unwrap()),"classic");
+        save_at(&a,&[("ui_design".into(),"classic".into())]).unwrap();
+        let restored=resolve_at(&a,shared("light")).unwrap();
+        assert_eq!(crate::ui_design::selection(&restored),"classic");
+        assert_eq!(restored["ui_theme_editor_v1"],paint); assert_eq!(restored["theme"],"dark");
+        assert!(!read_at(&a).unwrap().unwrap().contains_key("shop_name"));
+        assert!(is_key("ui_design"));
+    }
+
     #[test]
     fn theme_editor_and_presets_persist_without_affecting_other_clients() {
         let temp=tempfile::tempdir().unwrap();let a=temp.path().join("a.json");let b=temp.path().join("b.json");
