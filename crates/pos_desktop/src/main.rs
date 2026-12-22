@@ -455,11 +455,9 @@ fn App() -> Element {
             .cloned()
             .collect::<Vec<_>>()
     };
-    if selected_category().is_none() {
-        let quantities=sales_quantities.read();
-        filtered_products.sort_by(|a,b|quantities.get(&b.id).unwrap_or(&0.0).total_cmp(quantities.get(&a.id).unwrap_or(&0.0))
-            .then_with(||a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(||a.id.cmp(&b.id)));
-    }
+    // Keep the same bestseller order for All, category buttons and search results.
+    // Rank the complete filtered set before taking the visible page.
+    sort_sales_catalog(&mut filtered_products, &sales_quantities.read());
     let visible_products = filtered_products
         .iter()
         .take(*visible_product_limit.read())
@@ -4205,5 +4203,46 @@ mod checkout_received_regression {
         pump(&mut dom).await;assert_eq!(&*state.received.peek(),"0");
         state.received.set("10000".into());state.revision.set(2);
         pump(&mut dom).await;assert_eq!(&*state.received.peek(),"10000");
+    }
+}
+
+
+fn sort_sales_catalog(products: &mut [Product], quantities: &HashMap<i32, f64>) {
+    products.sort_by(|a, b| {
+        quantities.get(&b.id).unwrap_or(&0.0)
+            .total_cmp(quantities.get(&a.id).unwrap_or(&0.0))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+#[cfg(test)]
+mod sales_catalog_order_tests {
+    use super::*;
+
+    fn product(id: i32, category: i32, name: &str) -> Product {
+        serde_json::from_value(serde_json::json!({
+            "id":id,"category_id":category,"name":name,"price":1000.0,
+            "cost":500.0,"stock":10.0,"low_stock":0.0,"variants":[],"price_tiers":[]
+        })).unwrap()
+    }
+
+    #[test]
+    fn categories_and_search_keep_all_bestseller_order_before_paging() {
+        let products = vec![product(1,10,"Alpha"), product(2,10,"Zulu"),
+            product(3,20,"Other"), product(4,10,"No sales"), product(5,10,"Zulu")];
+        let quantities = HashMap::from([(1,2.0),(2,50.0),(3,100.0),(5,50.0)]);
+        let mut all = products.clone();
+        sort_sales_catalog(&mut all,&quantities);
+        assert_eq!(all.iter().map(|p|p.id).collect::<Vec<_>>(),vec![3,2,5,1,4]);
+        let mut category = products.iter().filter(|p|p.category_id==Some(10)).cloned().collect::<Vec<_>>();
+        sort_sales_catalog(&mut category,&quantities);
+        assert_eq!(category.iter().map(|p|p.id).collect::<Vec<_>>(),
+            all.iter().filter(|p|p.category_id==Some(10)).map(|p|p.id).collect::<Vec<_>>());
+        assert_eq!(category.iter().take(2).map(|p|p.id).collect::<Vec<_>>(),vec![2,5]);
+        let mut search = products.into_iter().filter(|p|p.name.contains("Zulu")).collect::<Vec<_>>();
+        sort_sales_catalog(&mut search,&quantities);
+        assert_eq!(search.iter().map(|p|p.id).collect::<Vec<_>>(),vec![2,5]);
+        sort_sales_catalog(&mut [],&quantities);
     }
 }
