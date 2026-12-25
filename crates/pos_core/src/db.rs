@@ -2,6 +2,8 @@ use crate::storage as sqlx;
 use anyhow::{Context, Result};
 use crate::storage::PgPool;
 use ::sqlx::postgres::PgPoolOptions;
+use ::sqlx::Connection as _;
+use std::time::Duration;
 
 use crate::models::{AppSetting, Category, PaymentType, Product, ProductPriceTier, ProductVariant};
 
@@ -38,9 +40,7 @@ pub async fn connect(config: &DatabaseConfig) -> Result<PgPool> {
     let pool: PgPool = if config.database_url.starts_with("sqlite:") {
         crate::sqlite::connect(&config.database_url).await?
     } else {
-        PgPoolOptions::new()
-            .max_connections(config.max_connections)
-            .acquire_timeout(std::time::Duration::from_secs(10))
+        postgres_pool_options(config.max_connections)
             .connect(&config.database_url)
             .await
             .context("failed to connect to PostgreSQL")?.into()
@@ -52,10 +52,35 @@ pub async fn connect(config: &DatabaseConfig) -> Result<PgPool> {
             cache.clear();
         }
     }
-    Ok(cache
-        .entry(config.database_url.clone())
-        .or_insert(pool)
-        .clone())
+    // A closed cached pool must be replaced, not returned by or_insert.
+    if let Some(existing) = cache.get(&config.database_url).filter(|p| !p.is_closed()) {
+        return Ok(existing.clone());
+    }
+    cache.insert(config.database_url.clone(), pool.clone());
+    Ok(pool)
+}
+
+/// Bound connection cleanup as well as acquisition. Cancelled UI queries can
+/// otherwise leave SQLx's background return-to-pool task waiting on the network.
+pub fn postgres_pool_options(max_connections: u32) -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(10))
+        .after_connect(|connection, _| Box::pin(async move {
+            ::sqlx::query("SET application_name = 'KAY POS Rust'").execute(&mut *connection).await?;
+            // No transaction in this app should wait on user input. This only
+            // applies to this client's new sessions, never server-wide settings.
+            ::sqlx::query("SET idle_in_transaction_session_timeout = '60s'")
+                .execute(connection).await?;
+            Ok(())
+        }))
+        .after_release(|connection, _| Box::pin(async move {
+            match tokio::time::timeout(Duration::from_secs(3), connection.ping()).await {
+                Ok(Ok(())) => Ok(!connection.is_in_transaction()),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(::sqlx::Error::Protocol("Database connection cleanup timed out".into())),
+            }
+        }))
 }
 
 pub async fn ping(config: &DatabaseConfig) -> Result<()> {
