@@ -37,3 +37,13 @@ The public key is embedded from `crates/pos_desktop/assets/update-public.key`.
 The private key is outside the repository at `%LOCALAPPDATA%/KAY POS Release Keys/release.key`, with restricted directory ACLs. Back it up securely offline. Never upload it, include it in a client package, or silently regenerate it: existing clients will reject a different key.
 
 Publishing an executable makes it publicly downloadable. The package must never contain `.env`, `kay-pos-db.json`, pending checkout files, database backups, credentials, or signing keys. This update signature is not a Windows Authenticode certificate; SmartScreen reputation warnings may still appear.
+
+## Existing signing-key backup selection
+
+Packaging now checks that the selected private key derives the public key already
+embedded in clients before building or archiving. When the default local key is
+outdated, use `scripts/package-update.ps1 -SigningKey <matching-existing-backup>`.
+This selects an existing key only; it does not rotate keys, copy credentials or
+change the client trust anchor. Version 0.2.60 was signed using the matching
+existing backup after the stale default key was rejected. The public key remains
+unchanged. Only the correctly signed, verified version/platform ZIP is uploaded.

@@ -1,13 +1,20 @@
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [string]$SigningKey)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $cargo = Join-Path $env:USERPROFILE '.cargo/bin/cargo.exe'
 $signer = Join-Path $env:USERPROFILE '.cargo/bin/zipsign.exe'
-$key = Join-Path $env:LOCALAPPDATA 'KAY POS Release Keys/release.key'
+$key = if ($SigningKey) { (Resolve-Path -LiteralPath $SigningKey).Path } else { Join-Path $env:LOCALAPPDATA 'KAY POS Release Keys/release.key' }
 $public = Join-Path $root 'crates/pos_desktop/assets/update-public.key'
 if (!(Test-Path -LiteralPath $key)) { throw 'Release signing key is missing. Do not generate a replacement for existing clients.' }
 Push-Location $root
+$probe = $null
 try {
+    # Check key compatibility before spending time on a build or creating a ZIP.
+    $probe = Join-Path ([IO.Path]::GetTempPath()) ("kay-pos-public-check-" + [Guid]::NewGuid().ToString('N') + '.key')
+    & $signer gen-key --extract $key $probe
+    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $probe).Hash -ne (Get-FileHash -LiteralPath $public).Hash) {
+        throw 'Signing key does not match the public key embedded in existing clients. Use the matching existing backup; do not generate a replacement.'
+    }
     $metadata = & $cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
     if ($LASTEXITCODE) { throw 'Cargo metadata failed' }
     $version = ($metadata.packages | Where-Object name -eq 'pos_desktop').version
@@ -35,4 +42,7 @@ try {
     } finally { $archive.Dispose() }
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
     Write-Output "Signed update package: $zip"
-} finally { Pop-Location }
+} finally {
+    if ($probe -and (Test-Path -LiteralPath $probe)) { Remove-Item -LiteralPath $probe }
+    Pop-Location
+}
